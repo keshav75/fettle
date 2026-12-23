@@ -22,6 +22,8 @@ final class Board {
     var isScanning = false
     var measured = 0
     var total = 0
+    /// Apps whose own data goes too, because someone ticked the box.
+    var withData: Set<Finding.ID> = []
     /// Projects left out because they changed recently.
     var recent = 0
 
@@ -34,11 +36,13 @@ final class Board {
     init(_ place: Place) { self.place = place }
 
     var totalBytes: Int64 { findings.reduce(0) { $0 + $1.bytes } }
-    var selection: [Finding] { findings.filter { selected.contains($0.id) } }
+    var selection: [Finding] {
+        findings.filter { selected.contains($0.id) }.map { withData.contains($0.id) ? $0.withData() : $0 }
+    }
     var selectedBytes: Int64 { selection.reduce(0) { $0 + $1.bytes } }
     var focusedFinding: Finding? { findings.first { $0.id == focused } }
 
-    /// Caches are grouped by what happens next, projects by how long they've been left alone.
+    /// Caches are grouped by what happens next, projects and apps by how long they've been left alone.
     var groups: [Group] {
         let all: [Group]
         switch place {
@@ -47,36 +51,41 @@ final class Board {
                 Group(id: consequence.rawValue, title: consequence.title, hint: consequence.hint, color: consequence.color,
                       findings: findings.filter { $0.consequence == consequence })
             }
-        case .project:
+        case .project, .app:
             let ages = Dictionary(grouping: findings) { Age($0.changed) }
             all = Age.allCases.map { age in
-                Group(id: "\(age)", title: age.title, hint: age.hint, color: .primary, findings: ages[age] ?? [])
+                let words = place == .app ? age.appWords : age.projectWords
+                return Group(id: "\(age)", title: words.title, hint: words.hint, color: .primary, findings: ages[age] ?? [])
             }
         }
         return all.filter { !$0.findings.isEmpty }
     }
 
     enum Age: CaseIterable {
-        case years, halfYear, months
+        case years, halfYear, months, recent, unknown
 
         init(_ changed: Date?) {
-            let days = -(changed ?? .now).timeIntervalSinceNow / 86_400
-            self = days > 365 ? .years : days > 182 ? .halfYear : .months
+            guard let changed else { self = .unknown; return }
+            let days = -changed.timeIntervalSinceNow / 86_400
+            self = days > 365 ? .years : days > 182 ? .halfYear : days > 30 ? .months : .recent
         }
 
-        var title: String {
+        var projectWords: (title: String, hint: String) {
             switch self {
-            case .years: "Untouched for over a year"
-            case .halfYear: "Untouched for over 6 months"
-            case .months: "Untouched for over a month"
+            case .years: ("Untouched for over a year", "You may be done with these.")
+            case .halfYear: ("Untouched for over 6 months", "You can get the files back if you return to one.")
+            case .months: ("Untouched for over a month", "You might still be working on some of these.")
+            case .recent, .unknown: ("Changed recently", "You're probably still working on these.")
             }
         }
 
-        var hint: String {
+        var appWords: (title: String, hint: String) {
             switch self {
-            case .years: "You may be done with these."
-            case .halfYear: "You can get the files back if you return to one."
-            case .months: "You might still be working on some of these."
+            case .years: ("Not opened for over a year", "You may not need these any more.")
+            case .halfYear: ("Not opened for over 6 months", "You can install one again if you miss it.")
+            case .months: ("Not opened for over a month", "You might still use some of these.")
+            case .recent: ("Opened in the last month", "You're probably still using these.")
+            case .unknown: ("No record of being opened", "macOS doesn't know, so check before you remove one.")
             }
         }
     }
@@ -85,6 +94,7 @@ final class Board {
         scanTask?.cancel()
         findings = []
         selected = []
+        withData = []
         focused = nil
         latest = nil
         before = []
@@ -105,7 +115,7 @@ final class Board {
     private func sort() {
         switch place {
         case .cache: findings.sort { ($0.consequence, $1.bytes, $0.id) < ($1.consequence, $0.bytes, $1.id) }
-        case .project:
+        case .project, .app:
             let order = Age.allCases
             func rank(_ finding: Finding) -> Int { order.firstIndex(of: Age(finding.changed))! }
             findings.sort { (rank($0), $1.bytes, $0.id) < (rank($1), $0.bytes, $1.id) }
@@ -122,17 +132,17 @@ final class Board {
     // MARK: Select
 
     func toggle(_ finding: Finding) {
-        guard finding.blockedBy.isEmpty else { return }
+        guard finding.canBeMoved else { return }
         if selected.remove(finding.id) == nil { selected.insert(finding.id) }
     }
 
     func isAllSelected(_ group: Group) -> Bool {
-        let available = group.findings.filter(\.blockedBy.isEmpty)
+        let available = group.findings.filter(\.canBeMoved)
         return !available.isEmpty && available.allSatisfy { selected.contains($0.id) }
     }
 
     func setAll(_ group: Group, _ on: Bool) {
-        let ids = group.findings.filter(\.blockedBy.isEmpty).map(\.id)
+        let ids = group.findings.filter(\.canBeMoved).map(\.id)
         if on { selected.formUnion(ids) } else { selected.subtract(ids) }
     }
 }

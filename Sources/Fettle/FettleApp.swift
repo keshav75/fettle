@@ -28,9 +28,9 @@ struct FettleApp: App {
         .defaultSize(width: 1000, height: 700)
         .commands {
             CommandGroup(replacing: .newItem) {
-                Button("Scan Again") { model.scan(model.page == .projects ? model.projects : model.clean) }
+                Button("Scan Again") { if let board = model.board { model.scan(board) } }
                     .keyboardShortcut("r")
-                    .disabled(model.isWorking || model.page == .history)
+                    .disabled(model.isWorking || model.board == nil)
             }
         }
     }
@@ -42,17 +42,14 @@ struct RootView: View {
     var body: some View {
         @Bindable var model = model
         Group {
-            switch model.page {
-            case .clean: BoardView().environment(model.clean)
-            case .projects: BoardView().environment(model.projects)
-            case .history: HistoryView()
-            }
+            if let board = model.board { BoardView().environment(board).id(model.page) } else { HistoryView() }
         }
         .toolbar {
             ToolbarItem(placement: .principal) {
                 Picker("View", selection: $model.page) {
                     Text("Clean").tag(AppModel.Page.clean)
                     Text("Projects").tag(AppModel.Page.projects)
+                    Text("Apps").tag(AppModel.Page.apps)
                     Text("History").tag(AppModel.Page.history)
                 }
                 .pickerStyle(.segmented)

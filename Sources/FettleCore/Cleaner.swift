@@ -47,8 +47,8 @@ public actor Cleaner {
     private var lock: HistoryStore.Lock?
     private var cleanups: [Cleanup] = []
 
-    public init(home: URL, trashCan: any TrashCan, historyFile: URL) {
-        pathGuard = PathGuard(home: home)
+    public init(home: URL, applications: String = "/Applications", trashCan: any TrashCan, historyFile: URL) {
+        pathGuard = PathGuard(home: home, applications: applications)
         self.trashCan = trashCan
         store = HistoryStore(file: historyFile)
     }
@@ -119,7 +119,12 @@ public actor Cleaner {
                     report.problems.append(Problem(name: finding.name, reason: stop.reason))
                     break moving
                 } catch {
-                    report.problems.append(Problem(name: finding.name, reason: Self.explain(error)))
+                    let isApp = finding.place == .app && part == finding.parts.first && part.path.hasSuffix(".app")
+                    report.problems.append(Problem(name: finding.name, reason: isApp && !(error is PathGuard.Refusal)
+                        ? "macOS didn't let Fettle move this app, so its files were left alone too. You can drag it to the Trash in Finder, or allow Fettle in System Settings > Privacy & Security > App Management."
+                        : Self.explain(error)))
+                    // An app without its settings would be worse than leaving both.
+                    if isApp { continue moving }
                 }
             }
         }

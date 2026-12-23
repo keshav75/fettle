@@ -2,7 +2,7 @@
   <img src="docs/images/icon.png" width="120" alt="Fettle icon: a pottery bowl half dipped in green glaze">
   <h1>Fettle</h1>
   <p><b>The Mac cleaner that explains itself.</b></p>
-  <p>See what every cache is, what happens if you remove it, and put it back if you change your mind.</p>
+  <p>Clear caches, old project files and apps you don't use. See what each one is and what happens if you remove it, and put it back if you change your mind.</p>
   <p>
     <a href="https://github.com/keshav75/fettle/actions/workflows/test.yml"><img src="https://github.com/keshav75/fettle/actions/workflows/test.yml/badge.svg" alt="Tests"></a>
     <a href="https://github.com/keshav75/fettle/releases"><img src="https://img.shields.io/github/v/release/keshav75/fettle?include_prereleases&label=download" alt="Download"></a>
@@ -33,13 +33,19 @@ Most cleaners show you a list of folder names and a big button, and you have to 
 - **It's honest about space.** Moving something to the Trash doesn't free any space, so Fettle doesn't say it did.
 - **It's small and private.** The app is under 2 MB. It has no account, no tracking and no network code, and it doesn't ask for Full Disk Access.
 
-Everything is grouped by what happens after you remove it:
+## What it clears
+
+**Caches**, grouped by what happens after you remove them:
 
 | Group | What it means | Selected for you |
 |---|---|---|
 | **Rebuilds itself** | Apps make these again on their own | Yes |
 | **Downloads again when needed** | You'll need internet, or a command | No |
 | **Check first** | You could lose something, or Fettle doesn't know this one | No |
+
+**Old projects.** Fettle finds projects with no changes in the last 30 days and offers the files your tools can make again, such as `node_modules`, `.venv` and Rust's `target`. The note gives you the command that brings them back. Your code is never included, and neither is anything saved in git.
+
+**Apps.** Fettle removes an app together with its caches and settings. Things you made or saved in the app are listed separately and stay unless you tick a box. It also tells you what it can't remove, so you're never told something is gone when it isn't.
 
 ## Install
 
@@ -62,7 +68,8 @@ open dist/Fettle.app
 
 Fettle follows a fixed set of rules. It doesn't use AI, and it doesn't guess.
 
-- **Short list of allowed places.** The app can only touch [certain cache folders](Sources/FettleCore/PathGuard.swift). The list is in the code, separate from the cleanup rules, so a mistake in a rule can't reach your documents or photos.
+- **Short list of allowed places.** The app can only touch [certain folders](Sources/FettleCore/PathGuard.swift). The list is in the code, separate from the cleanup rules, so a mistake in a rule can't reach your documents or photos.
+- **Proof, not guesses.** A project folder is only offered if there's proof a tool made it, such as `package.json` next to `node_modules`. An app's files are matched by its exact name or identifier, never by something similar.
 - **Checked twice.** Each item is checked during the scan and again just before it's moved. Links to other places are refused.
 - **Things in use are left alone.** If Chrome is running, its cache can't be selected. The same goes for any folder where a program has a file open.
 - **Undo is recorded first.** If Fettle can't save the record it needs for undo, it doesn't move anything.
@@ -81,11 +88,17 @@ Either removing it could lose something, which the note explains, or nobody has 
 **I removed something and want it back.**
 Open **History** and click **Put Back**. This works until the item is deleted from the Trash.
 
+**Why isn't my project listed?**
+Something in it changed in the last 30 days, or it's in Desktop, Documents or Downloads. macOS guards those three, so Fettle only looks there if you click **Search Another Folder**.
+
+**Why does an app say "Use Finder"?**
+An administrator has to remove it, and Fettle never asks for your password. Drag it to the Trash in Finder, then come back to Fettle to clear what it left behind.
+
 ## Help out
 
 The most useful contribution is also the easiest: **write a note for a cache Fettle doesn't know yet**. It's a few lines of JSON, with no Swift needed. [Here's how](CONTRIBUTING.md).
 
-Planned next: more notes, an app uninstaller, a large file finder, and optional on-device explanations for items without a note.
+Planned next: more notes, showing what has grown since last time, a large file finder, and optional on-device explanations for items without a note.
 
 ## Credits and license
 

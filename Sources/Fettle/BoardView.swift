@@ -28,26 +28,34 @@ private struct Summary: View {
     @Environment(Board.self) private var board
 
     private var headline: String {
-        if board.isScanning {
-            if board.totalBytes > 0 { return "Found \(board.totalBytes.size) so far" }
-            return board.place == .cache ? "Looking through your caches" : "Looking for old projects"
+        let found = board.totalBytes.size
+        switch board.place {
+        case .cache:
+            if board.isScanning { return board.totalBytes > 0 ? "Found \(found) so far" : "Looking through your caches" }
+            return board.findings.isEmpty ? "Your Mac is in fine fettle" : "Found \(found)"
+        case .project:
+            if board.isScanning { return board.totalBytes > 0 ? "Found \(found) so far" : "Looking for old projects" }
+            return board.findings.isEmpty ? "No old projects to clear" : "Found \(found)"
+        case .app:
+            if board.isScanning { return "Looking through your apps" }
+            return board.findings.isEmpty ? "No apps to remove" : "\(board.findings.count) apps use \(found)"
         }
-        if board.findings.isEmpty { return board.place == .cache ? "Your Mac is in fine fettle" : "No old projects to clear" }
-        return "Found \(board.totalBytes.size)"
     }
 
     private var detail: String {
         if board.isScanning {
             if board.total == 0 { return "Nothing is changed while scanning." }
-            return "Measured \(board.measured) of \(board.total) \(board.place == .cache ? "places" : "projects"). Nothing is changed while scanning."
+            let things = switch board.place { case .cache: "places"; case .project: "projects"; case .app: "apps" }
+            return "Measured \(board.measured) of \(board.total) \(things). Nothing is changed while scanning."
         }
         let disk = "Your disk has \(model.freeBytes.size) free of \(model.diskBytes.size)."
+        if board.findings.isEmpty { return disk }
         switch board.place {
         case .cache:
             let easy = board.findings.filter { $0.consequence == .rebuilds }.reduce(0) { $0 + $1.bytes }
             return easy > 0 ? "\(easy.size) of it rebuilds itself. \(disk)" : disk
-        case .project:
-            return board.findings.isEmpty ? disk : "Your tools can make these files again. Your own code isn't included."
+        case .project: return "Your tools can make these files again. Your own code isn't included."
+        case .app: return "Things you made or saved in an app stay unless you say otherwise."
         }
     }
 
@@ -134,6 +142,8 @@ private struct Footnote: View {
         switch board.place {
         case .cache:
             Text(board.findings.isEmpty ? "Nothing over 5 MB to clear. Scan again any time." : "Items under 5 MB aren't listed.")
+        case .app:
+            Text("Apps that came with your Mac, and apps under 5 MB, aren't listed.")
         case .project:
             VStack(alignment: .leading, spacing: 8) {
                 if board.recent > 0 {
@@ -183,7 +193,7 @@ private struct FindingRow: View {
             Toggle(finding.name, isOn: .init(
                 get: { board.selected.contains(finding.id) }, set: { _ in board.toggle(finding) }))
                 .labelsHidden()
-                .disabled(!finding.blockedBy.isEmpty)
+                .disabled(!finding.canBeMoved)
             VStack(alignment: .leading, spacing: 1) {
                 Text(finding.name).lineLimit(1).truncationMode(.middle)
                 if let folder = finding.projectFolder {
@@ -195,6 +205,9 @@ private struct FindingRow: View {
             if !finding.blockedBy.isEmpty {
                 Text("In use").font(.callout).foregroundStyle(.secondary)
                     .help("Quit \(finding.blockedBy.formatted()) first")
+            } else if finding.needsFinder {
+                Text("Use Finder").font(.callout).foregroundStyle(.secondary)
+                    .help("An administrator has to remove this app")
             }
             Text(finding.bytes.size).monospacedDigit().foregroundStyle(.secondary)
         }

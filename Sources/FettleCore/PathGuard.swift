@@ -2,7 +2,7 @@ import Foundation
 
 /// What sort of place something is in. Each has its own list of what may be touched.
 public enum Place: String, Codable, Sendable {
-    case cache, project
+    case cache, project, app
 }
 
 /// The last word on whether Fettle may touch a path.
@@ -15,9 +15,12 @@ public struct PathGuard: Sendable {
     }
 
     public let home: String
+    /// The folder everyone's apps are in.
+    public let applications: String
     private let homeDevice: dev_t
 
-    public init(home: URL) {
+    public init(home: URL, applications: String = "/Applications") {
+        self.applications = applications
         let resolved = realpath(home.path, nil).map { pointer in
             defer { free(pointer) }
             return String(cString: pointer)
@@ -94,6 +97,7 @@ public struct PathGuard: Sendable {
         else { throw .malformed }
         let parts = path.dropFirst().split(separator: "/", omittingEmptySubsequences: false).map(String.init)
         guard !parts.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." }) else { throw .malformed }
+        if place == .app, isApp(path) { return try checkLinks(path) }
         guard path.hasPrefix(home + "/") else { throw .outsideAllowedPlaces }
 
         let relative = String(path.dropFirst(home.count + 1)).lowercased()
@@ -103,15 +107,46 @@ public struct PathGuard: Sendable {
             try Self.checkNames(relative)
         case .project:
             guard Self.isProjectFolder(relative) else { throw .outsideAllowedPlaces }
+        case .app:
+            guard Self.isAppFile(relative) else { throw .outsideAllowedPlaces }
+            try Self.checkNames(relative)
         }
+        try checkLinks(path)
+    }
 
-        var current = home
-        for name in path.dropFirst(home.count + 1).split(separator: "/") {
+    /// Refuses anything reached through a link, so a safe-looking path can't lead somewhere else.
+    private func checkLinks(_ path: String) throws(Refusal) {
+        let start = path.hasPrefix(home + "/") ? home : applications
+        var current = start
+        for name in path.dropFirst(start.count + 1).split(separator: "/") {
             current += "/" + name
             var info = stat()
             guard lstat(current, &info) == 0 else { break }
             if info.st_mode & S_IFMT == S_IFLNK { throw .link }
         }
+    }
+
+    /// An app in one of the two Applications folders, or one folder further in.
+    private func isApp(_ path: String) -> Bool {
+        for folder in [applications, home + "/Applications"] where path.hasPrefix(folder + "/") {
+            let parts = path.dropFirst(folder.count + 1).split(separator: "/")
+            return (1...2).contains(parts.count) && parts.last!.hasSuffix(".app") && !parts.dropLast().contains { $0.hasSuffix(".app") }
+        }
+        return false
+    }
+
+    /// Places in Library where an app keeps its own files, each in something named after the app.
+    private static let appFolders: Set<String> = [
+        "application support", "caches", "logs", "preferences", "httpstorages", "webkit", "cookies", "launchagents",
+        "saved application state",
+    ]
+    /// Shared folders with one folder per app inside.
+    private static let makers: Set<String> = ["google", "bravesoftware"]
+
+    private static func isAppFile(_ relative: String) -> Bool {
+        let parts = relative.split(separator: "/").map(String.init)
+        guard parts.count >= 3, parts[0] == "library", appFolders.contains(parts[1]) else { return false }
+        return makers.contains(parts[2]) ? parts.count == 4 : parts.count == 3
     }
 
     private static func checkNames(_ relative: String) throws(Refusal) {

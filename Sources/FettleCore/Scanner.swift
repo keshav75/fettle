@@ -14,23 +14,58 @@ public struct Finding: Identifiable, Sendable, Hashable {
         }
     }
 
+    /// Something that stays, and why.
+    public struct Left: Sendable, Hashable {
+        public let path: String
+        public let reason: String
+        public init(path: String, reason: String) {
+            self.path = path
+            self.reason = reason
+        }
+    }
+
     public let id: String
     public let place: Place
-    public let name: String
+    public private(set) var name: String
     public let consequence: Consequence
-    public let what: String
-    public let ifRemoved: String
-    /// When anything in a project last changed.
+    public private(set) var what: String
+    public private(set) var ifRemoved: String
+    /// When anything in a project last changed, or when an app was last opened.
     public let changed: Date?
     public private(set) var parts: [Part]
+    /// What someone made or saved in an app. Never moved unless they ask for it.
+    public private(set) var data: [Part]
+    public let left: [Left]
+    /// Only Finder can remove this app, because it needs an administrator.
+    public private(set) var needsFinder: Bool
     public var sharedBytes: Int64
     public var unreadable: Int
     /// Open apps or tools that are using this. Empty means it can be moved now.
     public var blockedBy: [String]
     public var bytes: Int64 { parts.reduce(0) { $0 + $1.bytes } }
+    public var dataBytes: Int64 { data.reduce(0) { $0 + $1.bytes } }
+    public var canBeMoved: Bool { blockedBy.isEmpty && !needsFinder }
+
+    public func withData() -> Finding {
+        var all = self
+        all.parts += data
+        all.data = []
+        return all
+    }
+
+    /// The same app after it was removed in Finder, or nil if it left nothing behind.
+    func leftovers() -> Finding? {
+        var rest = self
+        rest.parts.removeFirst()
+        rest.needsFinder = false
+        rest.name += " leftovers"
+        rest.what = "Files from an app you've removed."
+        rest.ifRemoved = "If you install the app again, it starts fresh."
+        return rest.parts.isEmpty && rest.data.isEmpty ? nil : rest
+    }
 
     public init(id: String, place: Place = .cache, name: String, consequence: Consequence, what: String, ifRemoved: String,
-                changed: Date? = nil, parts: [Part], sharedBytes: Int64 = 0, unreadable: Int = 0, blockedBy: [String] = []) {
+                changed: Date? = nil, parts: [Part], data: [Part] = [], left: [Left] = [], needsFinder: Bool = false, sharedBytes: Int64 = 0, unreadable: Int = 0, blockedBy: [String] = []) {
         self.id = id
         self.place = place
         self.name = name
@@ -39,6 +74,9 @@ public struct Finding: Identifiable, Sendable, Hashable {
         self.ifRemoved = ifRemoved
         self.changed = changed
         self.parts = parts
+        self.data = data
+        self.left = left
+        self.needsFinder = needsFinder
         self.sharedBytes = sharedBytes
         self.unreadable = unreadable
         self.blockedBy = blockedBy

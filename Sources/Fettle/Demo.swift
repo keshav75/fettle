@@ -41,6 +41,7 @@ enum Demo {
         model.clean.selected = Set(model.clean.findings.filter { $0.consequence == .rebuilds && $0.blockedBy.isEmpty }.map(\.id))
         model.clean.focused = "xcode-derived-data"
         fillProjects(model.projects)
+        fillApps(model.apps)
         model.freeBytes = 38_000_000_000
         model.diskBytes = 494_000_000_000
         let items = model.clean.findings.prefix(4).enumerated().map { index, finding in
@@ -79,6 +80,30 @@ enum Demo {
         board.selected = Set(board.findings.filter { $0.name != "weather-station" }.prefix(2).map(\.id))
     }
 
+    private static func fillApps(_ board: Board) {
+        let apps: [(name: String, days: Double?, app: Int64, extra: Int64, data: Int64, finder: Bool, open: Bool)] = [
+            ("Photo Studio", 900, 3_400, 260, 1_900, false, false), ("Chess Club", 480, 620, 15, 40, false, false),
+            ("Podcast Maker", 230, 1_100, 90, 5_200, false, false), ("Tax Helper 2025", 210, 480, 12, 85, true, false),
+            ("Mind Map", 64, 310, 40, 22, false, false), ("Team Chat", 0, 540, 720, 1_300, false, true),
+            ("Ruler", nil, 28, 1, 0, false, false),
+        ]
+        board.reset()
+        board.isScanning = false
+        for app in apps {
+            let id = "com.example." + app.name.lowercased().replacingOccurrences(of: " ", with: "-"), library = NSHomeDirectory() + "/Library/"
+            board.add(Finding(
+                id: "app/" + app.name, place: .app, name: app.name, consequence: .redownloads, what: "An app on your Mac, version 4.2.",
+                ifRemoved: "To use it again, you'd have to download it from its maker. If you paid for it, make sure you have the licence or your sign-in first. Its settings go too, so it would start fresh.",
+                changed: app.days.map { Date(timeIntervalSinceNow: -$0 * 86_400) },
+                parts: [.init(path: "/Applications/\(app.name).app", bytes: app.app * 1_000_000, note: "The app itself."),
+                        .init(path: library + "Caches/" + id, bytes: app.extra * 1_000_000, note: "Temporary files or logs.")],
+                data: app.data == 0 ? [] : [.init(path: library + "Application Support/" + app.name, bytes: app.data * 1_000_000)],
+                needsFinder: app.finder, blockedBy: app.open ? [app.name] : []))
+        }
+        board.focused = "app/Photo Studio"
+        board.selected = ["app/Photo Studio", "app/Chess Club"]
+    }
+
     private static func snapshots(_ model: AppModel, _ folder: String) async {
         NSApp.activate(ignoringOtherApps: true)
         for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
@@ -91,6 +116,8 @@ enum Demo {
             await save("\(folder)/done-\(name).png")
             model.page = .projects
             await save("\(folder)/projects-\(name).png")
+            model.page = .apps
+            await save("\(folder)/apps-\(name).png")
             model.page = .history
             await save("\(folder)/history-\(name).png")
             fill(model)

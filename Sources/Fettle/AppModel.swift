@@ -3,14 +3,24 @@ import SwiftUI
 
 @MainActor @Observable
 final class AppModel {
-    enum Page: Hashable { case clean, projects, history }
+    enum Page: Hashable { case clean, projects, apps, history }
 
     var page = Page.clean {
-        didSet { if page == .projects, !projects.hasScanned, !isDemo { scan(projects) } }
+        didSet { if let board, !board.hasScanned, !isDemo { scan(board) } }
     }
     let clean = Board(.cache)
     let projects = Board(.project)
-    private var boards: [Board] { [clean, projects] }
+    let apps = Board(.app)
+    private var boards: [Board] { [clean, projects, apps] }
+    /// The results on the current page.
+    var board: Board? {
+        switch page {
+        case .clean: clean
+        case .projects: projects
+        case .apps: apps
+        case .history: nil
+        }
+    }
 
     var isWorking = false
     var cleanups: [Cleanup] = []
@@ -28,6 +38,7 @@ final class AppModel {
 
     private let scanner: FettleCore.Scanner
     private var projectScanner: ProjectScanner
+    private let appScanner: AppScanner
     private let cleaner: Cleaner
 
     /// Showing made-up results. Nothing may be moved, and the cleaner points at an empty temporary folder
@@ -43,6 +54,7 @@ final class AppModel {
         addedFolders = added
         scanner = FettleCore.Scanner(home: home, rules: (try? RuleCatalog.load()) ?? [])
         projectScanner = ProjectScanner(home: home, kinds: (try? ProjectKind.load()) ?? [], extraFolders: added)
+        appScanner = AppScanner(home: home)
         cleaner = Cleaner(home: home, trashCan: SystemTrash(home: home),
                           historyFile: support.appendingPathComponent("history.json"))
     }
@@ -78,6 +90,7 @@ final class AppModel {
         switch place {
         case .cache: scanner.use(of: id, paths: paths, running: running)
         case .project: projectScanner.use(of: id, running: running)
+        case .app: appScanner.use(of: id, running: running)
         }
     }
 
@@ -93,10 +106,11 @@ final class AppModel {
         }
     }
 
-    /// Notices when the Trash was emptied in Finder.
+    /// Notices when the Trash was emptied, or an app was removed, in Finder.
     private func updateHistory() async {
         guard !isWorking else { return }
         cleanups = await cleaner.history()
+        if !apps.isScanning { apps.findings = apps.findings.compactMap(appScanner.refreshed) }
     }
 
     func scan(_ board: Board) {
@@ -108,6 +122,7 @@ final class AppModel {
             let events = switch board.place {
             case .cache: scanner.scan(running: running)
             case .project: projectScanner.scan(running: running)
+            case .app: appScanner.scan(running: running)
             }
             for await event in events {
                 guard !Task.isCancelled else { return }

@@ -1,8 +1,11 @@
 #!/bin/bash
-# Checks move, reopen, put back and delete with the real Trash, using a dummy folder and a packaged debug build.
+# Checks move, reopen, put back and delete with the real Trash, using a dummy cache, project and app that it makes.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 swift build --product Fettle
+for dummy in "$HOME/Library/Caches/fettle-selftest-dummy" "$HOME/fettle-selftest-project" "$HOME/Applications/Fettle Self Test Dummy.app"; do
+  if [ -e "$dummy" ]; then echo "$dummy is in the way. Remove it first." >&2; exit 1; fi
+done
 WORK="$(mktemp -d)"
 APP="$WORK/Fettle Self Test.app"
 mkdir -p "$APP/Contents/MacOS"
@@ -15,4 +18,5 @@ PLIST
 codesign --force --sign - "$APP" 2>/dev/null
 for _ in 1 2; do open -gnW --env FETTLE_SELFTEST="$WORK" "$APP"; done
 cat "$WORK/log.txt"
-[ "$(grep -c ': ok' "$WORK/log.txt")" = 3 ] && ! grep -q FAILED "$WORK/log.txt" && rm -rf "$WORK"
+rmdir "$HOME/fettle-selftest-project" 2>/dev/null || true
+[ "$(grep -c ': ok' "$WORK/log.txt")" = 4 ] && ! grep -q FAILED "$WORK/log.txt" && rm -rf "$WORK"

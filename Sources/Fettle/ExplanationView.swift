@@ -13,19 +13,26 @@ struct ExplanationView: View {
                         Text(finding.bytes.size).font(.title3).monospacedDigit().foregroundStyle(.secondary)
                     }
                     if let changed = finding.changed {
-                        Text("Nothing in this project has changed since \(changed.formatted(date: .long, time: .omitted)).")
+                        let day = changed.formatted(date: .long, time: .omitted)
+                        Text(finding.place == .app ? "Last opened \(day)." : "Nothing in this project has changed since \(day).")
                             .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                     if !finding.blockedBy.isEmpty {
                         Text("\(finding.blockedBy.formatted()) \(finding.blockedBy.count == 1 ? "is" : "are") using this. Quit first, then you can remove it.")
                             .foregroundStyle(Glaze.iron)
                     }
+                    if finding.needsFinder {
+                        Text("macOS needs an administrator to remove this app. Drag it to the Trash in Finder, then come back here to clear what it leaves behind.")
+                            .foregroundStyle(Glaze.iron).fixedSize(horizontal: false, vertical: true)
+                    }
                     Passage(title: "What it is", text: finding.what)
                     Passage(title: "If you remove it", text: finding.ifRemoved)
+                    if !finding.data.isEmpty { DataChoice(finding: finding) }
                     if finding.sharedBytes > 5_000_000 {
                         Passage(title: "Shared files", text: "Another \(finding.sharedBytes.size) here is shared with copies elsewhere on your Mac. Removing it wouldn't free that part, so it isn't counted.")
                     }
                     Places(finding: finding)
+                    if !finding.left.isEmpty { Leftovers(left: finding.left) }
                 }
                 .padding(22)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -56,6 +63,42 @@ private struct Passage: View {
             Text(Self.styled(text)).font(.note(15)).lineSpacing(4).fixedSize(horizontal: false, vertical: true)
         }
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// Asks about the things someone made or saved in an app. Off until they turn it on.
+private struct DataChoice: View {
+    @Environment(Board.self) private var board
+    let finding: Finding
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Passage(title: "Your data in this app", text: "\(finding.dataBytes.size) of things the app saved for you, such as documents, messages, sign-ins or downloads. This may be the only copy, so it stays unless you tick the box.")
+            Toggle("Move my data to the Trash too", isOn: .init(
+                get: { board.withData.contains(finding.id) },
+                set: { if $0 { board.withData.insert(finding.id) } else { board.withData.remove(finding.id) } }))
+                .disabled(!finding.canBeMoved)
+            ForEach(finding.data, id: \.path) { part in
+                Text((part.path as NSString).abbreviatingWithTildeInPath).font(.callout).foregroundStyle(.secondary)
+                    .lineLimit(2).truncationMode(.middle)
+            }
+        }
+    }
+}
+
+private struct Leftovers: View {
+    let left: [Finding.Left]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("What stays").font(.callout.weight(.semibold)).foregroundStyle(.secondary)
+            ForEach(left, id: \.self) { item in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text((item.path as NSString).abbreviatingWithTildeInPath).font(.callout).lineLimit(2).truncationMode(.middle)
+                    Text(item.reason).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
     }
 }
 
