@@ -29,7 +29,7 @@ Then run `swift test`. It checks that your rule is complete and only points at a
 
 ## Add a kind of project folder
 
-Open [`projects.json`](Sources/FettleCore/Resources/projects.json). `beside` lists files that prove a tool made the folder: at least one must be next to it. `restore` says how to get it back, and the first entry whose `file` exists is used.
+Open [`projects.json`](Sources/FettleCore/Resources/projects.json). `beside` lists files that prove a tool made the folder: at least one must be next to it. `restore` says how to get it back, and the first entry whose `file` exists is used. If people might keep their own files in the folder, `only` lists every name the tool puts at the top of it.
 
 ```json
 {

@@ -43,9 +43,9 @@ Most cleaners show you a list of folder names and a big button, and you have to 
 | **Downloads again when needed** | You'll need internet, or a command | No |
 | **Check first** | You could lose something, or Fettle doesn't know this one | No |
 
-**Old projects.** Fettle finds projects with no changes in the last 30 days and offers the files your tools can make again, such as `node_modules`, `.venv` and Rust's `target`. The note gives you the command that brings them back. Your code is never included, and neither is anything saved in git.
+**Old projects.** Fettle finds projects with no changes in the last 30 days and offers the files your tools can make again, such as `node_modules`, `.venv` and Rust's `target`. The note gives you the command that brings them back. If a folder holds anything its tool wouldn't put there, or anything saved in git, Fettle leaves it alone.
 
-**Apps.** Fettle removes an app together with its caches and settings. Things you made or saved in the app are listed separately and stay unless you tick a box. It also tells you what it can't remove, so you're never told something is gone when it isn't.
+**Apps.** Fettle removes an app together with its caches and settings. What the app saved for you in your Library is listed separately and stays unless you tick a box. It also tells you what it can't remove, so you're never told something is gone when it isn't.
 
 ## Install
 
@@ -69,7 +69,7 @@ open dist/Fettle.app
 Fettle follows a fixed set of rules. It doesn't use AI, and it doesn't guess.
 
 - **Short list of allowed places.** The app can only touch [certain folders](Sources/FettleCore/PathGuard.swift). The list is in the code, separate from the cleanup rules, so a mistake in a rule can't reach your documents or photos.
-- **Proof, not guesses.** A project folder is only offered if there's proof a tool made it, such as `package.json` next to `node_modules`. An app's files are matched by its exact name or identifier, never by something similar.
+- **Proof, not guesses.** A project folder is only offered if there's proof a tool made it, such as `package.json` next to `node_modules`, and no sign that someone keeps their own files in it. An app's files are matched by its exact name or identifier, never by something similar.
 - **Checked twice.** Each item is checked during the scan and again just before it's moved. A project or app that has changed in between stays where it is. Links to other places are refused.
 - **Things in use are left alone.** If Chrome is running, its cache can't be selected. The same goes for any folder where a program has a file open.
 - **Undo is recorded first.** If Fettle can't save the record it needs for undo, it doesn't move anything.

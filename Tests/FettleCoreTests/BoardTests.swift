@@ -73,7 +73,9 @@ import Testing
         let notes = try await scanApps()
         model.apps.toggle(notes)
         let moving = Task { await model.moveToTrash(model.apps) }
-        while !model.apps.isLocked { await Task.yield() }
+        let deadline = Date().addingTimeInterval(10)
+        while !model.isWorking, Date() < deadline { await Task.yield() }
+        #expect(model.isWorking && model.apps.isLocked)
         // Too late to change anything, so the boxes have to stay as they are. Ticked after the press isn't asked for.
         model.apps.setData(notes, true)
         model.apps.toggle(notes)

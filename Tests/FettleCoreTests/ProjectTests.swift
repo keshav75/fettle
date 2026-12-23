@@ -339,8 +339,9 @@ import Testing
 
     @Test func theAgeCountsFilesDeepInside() async throws {
         try site("Code/p")
+        try home.file("Code/p/node_modules/a/lib/deep/index.js")
         try age("Code", days: 500)
-        try age("Code/p/node_modules/a", days: 40)
+        try age("Code/p/node_modules/a/lib/deep/index.js", days: 40)
         #expect(abs(try #require(await scan().found.first?.changed).timeIntervalSinceNow + 40 * 86_400) < 60)
     }
 
