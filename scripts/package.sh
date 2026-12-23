@@ -13,7 +13,7 @@ BUILD=(swift build -c release --arch arm64 --arch x86_64 --scratch-path .build-r
 "${BUILD[@]}" --product Fettle
 BIN="$("${BUILD[@]}" --show-bin-path)"
 
-if pgrep -f "$(cd "$OUT" 2>/dev/null && pwd)/Fettle.app/Contents/MacOS/Fettle" >/dev/null; then
+if [ -d "$APP" ] && pgrep -f "$(cd "$APP" && pwd)/Contents/MacOS/Fettle" >/dev/null; then
   echo "Fettle is open from $OUT. Quit it first." >&2
   exit 1
 fi
