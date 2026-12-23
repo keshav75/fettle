@@ -16,8 +16,8 @@ import Testing
     }
 
     private var scanner: AppScanner {
-        AppScanner(home: home.url, applications: home.full("AllApps"), systemLibrary: home.full("SystemLibrary"), minimumBytes: 1,
-                   lastOpened: { _ in nil })
+        AppScanner(home: home.url, applications: home.full("AllApps"), systemApplications: home.full("SystemApps"),
+                   systemLibrary: home.full("SystemLibrary"), minimumBytes: 1, lastOpened: { _ in nil }, copies: { _ in [] })
     }
 
     private func scan(running: Running = Running()) async -> [String: Finding] {
@@ -26,6 +26,17 @@ import Testing
             if case .measured(let finding?) = event { found[finding.name] = finding }
         }
         return found
+    }
+
+    private func ready(_ finding: Finding, withData: Bool = false, _ running: Running = Running()) async -> Scanners.Ready {
+        await Scanners(caches: Scanner(home: home.url, rules: []), projects: ProjectScanner(home: home.url, kinds: []), apps: scanner)
+            .ready([finding], withData: withData ? [finding.id] : []) { running }
+    }
+
+    private func job(_ name: String, runs program: String) throws {
+        try home.file("Library/LaunchAgents/\(name).plist")
+        try PropertyListSerialization.data(fromPropertyList: ["ProgramArguments": [program]], format: .xml, options: 0)
+            .write(to: URL(fileURLWithPath: home.full("Library/LaunchAgents/\(name).plist")))
     }
 
     private func cleaner() -> Cleaner {
@@ -71,8 +82,21 @@ import Testing
         try app("AllApps/Notes.app", id: "com.example.notes")
         try app("Applications/Notes Old.app", id: "com.example.notes")
         try home.file("Library/Preferences/com.example.notes.plist")
-        let found = await scan()
+        var found = await scan()
         #expect(found.count == 2 && found.values.allSatisfy { $0.parts.count == 1 && $0.left.count == 1 })
+
+        // Deep inside another folder, or somewhere only macOS knows about.
+        try home.file("AllApps/Maker/Suite/x")
+        try FileManager.default.moveItem(atPath: home.full("Applications/Notes Old.app"), toPath: home.full("AllApps/Maker/Suite/Notes Old.app"))
+        #expect(await scan()["Notes"]?.parts.count == 1)
+        try FileManager.default.removeItem(atPath: home.full("AllApps/Maker"))
+        #expect(await scan()["Notes"]?.parts.count == 2)
+        var elsewhere = scanner
+        elsewhere = AppScanner(home: home.url, applications: elsewhere.pathGuard.applications, systemApplications: home.full("SystemApps"), minimumBytes: 1,
+                               lastOpened: { _ in nil }, copies: { _ in ["/Volumes/Other/Notes.app"] })
+        found = [:]
+        for await event in elsewhere.scan(running: Running()) { if case .measured(let finding?) = event { found[finding.name] = finding } }
+        #expect(found["Notes"]?.parts.count == 1)
     }
 
     @Test func foldersSharedByManyAppsAreNeverMatched() async throws {
@@ -90,13 +114,51 @@ import Testing
         try app("AllApps/Sync.app/Contents/Library/LoginItems/Helper.app", id: "com.example.sync.helper")
         try app("AllApps/Sync.app/Contents/Frameworks/Sparkle.framework", id: "org.sparkle-project.Sparkle")
         for id in ["com.example.sync.helper", "org.sparkle-project.Sparkle"] { try home.file("Library/Caches/\(id)/a") }
-        for (name, program) in [("job", home.full("AllApps/Sync.app/Contents/MacOS/main")), ("other", "/usr/bin/true")] {
-            try home.file("Library/LaunchAgents/\(name).plist")
-            try PropertyListSerialization.data(fromPropertyList: ["ProgramArguments": [program]], format: .xml, options: 0)
-                .write(to: URL(fileURLWithPath: home.full("Library/LaunchAgents/\(name).plist")))
+        try job("com.example.sync.agent", runs: home.full("AllApps/Sync.app/Contents/MacOS/main"))
+        try job("me.nightly", runs: home.full("AllApps/Sync.app/Contents/MacOS/main"))
+        try job("com.example.sync.other", runs: "/usr/bin/true")
+        let found = try #require(await scan()["Sync"])
+        #expect(short(found.parts) == ["AllApps/Sync.app", "Library/Caches/com.example.sync.helper", "Library/LaunchAgents/com.example.sync.agent.plist"])
+        #expect(found.left.map(\.path) == [home.full("Library/LaunchAgents/me.nightly.plist")]) // Someone may have written this one.
+    }
+
+    @Test func appleAppsCountWhenDecidingWhoseFilesTheyAre() async throws {
+        for folder in ["AllApps", "SystemApps"] {
+            try app(folder + "/Motion.app", id: "com.apple.motionapp")
+            try app("AllApps/Motion Calendar.app", id: "com.example.motion", name: "Motion")
+            for file in ["Application Support/Motion/x", "Caches/Motion/x"] { try home.file("Library/" + file) }
+            let found = await scan()
+            #expect(found.keys.sorted() == ["Motion Calendar"] && found["Motion Calendar"]?.parts.count == 1 && found["Motion Calendar"]?.data.isEmpty == true)
+            try FileManager.default.removeItem(atPath: home.full(folder))
         }
-        #expect(short(try #require(await scan()["Sync"]).parts)
-            == ["AllApps/Sync.app", "Library/Caches/com.example.sync.helper", "Library/LaunchAgents/job.plist"])
+    }
+
+    @Test func aVariantOfAnAppMayShareItsFolder() async throws {
+        try app("AllApps/Firefox.app", id: "org.mozilla.firefox")
+        try home.file("Library/Application Support/Firefox/profile")
+        #expect(await scan()["Firefox"]?.data.count == 1)
+        try app("AllApps/Firefox Developer Edition.app", id: "org.mozilla.firefoxdeveloperedition")
+        #expect(await scan().values.allSatisfy { $0.data.isEmpty })
+    }
+
+    /// The disk treats these as the same name, so the lists of protected and shared folders have to as well.
+    @Test(arguments: [("1Pa\u{17F}\u{17F}word", "1Password"), ("1Pa\u{DF}word", "1Password"), ("Micro\u{17F}oft", "Microsoft"), ("Bitwarden", "Bitwarden")])
+    func anOddlySpelledNameGetsNothingExtra(_ name: String, _ folder: String) async throws {
+        try app("AllApps/Odd.app", id: "com.example.odd", name: name)
+        for file in ["Application Support/\(folder)/vault", "Caches/\(folder)/x"] { try home.file("Library/" + file) }
+        let found = try #require(await scan()["Odd"])
+        #expect(!found.withData().parts.contains { $0.path.contains("Application Support") || $0.path.contains("Microsoft") })
+    }
+
+    @Test func bigSettingsFilesCountAsData() async throws {
+        try app("AllApps/Notes.app", id: "com.example.notes")
+        try home.file("Library/Preferences/com.example.notes.plist", bytes: 2_000_000)
+        let found = try #require(await scan()["Notes"])
+        #expect(found.parts.count == 1 && short(found.data) == ["Library/Preferences/com.example.notes.plist"])
+        // It was shown as data, so it stays data even if it's small by the time it's moved.
+        try home.file("Library/Preferences/com.example.notes.plist", bytes: 10)
+        #expect(await ready(found).findings.first?.parts.map(\.path) == [home.full("AllApps/Notes.app")])
+        #expect(await ready(found, withData: true).findings.first?.parts.count == 2)
     }
 
     @Test func appleAppsAndFettleAreNotListed() async throws {
@@ -113,12 +175,15 @@ import Testing
         try app("AllApps/1Password.app", id: "com.1password.1password")
         try home.file("Library/Application Support/1Password/vault")
         try home.file("Library/Containers/com.1password.1password/Data/a")
+        try home.file("Library/Group Containers/ABCDE12345.com.1password.1password/x")
+        try home.file("Library/Group Containers/ABCDE12345.com.1password.1passwordx/x")
         try home.file("SystemLibrary/LaunchDaemons/com.1password.1password.updater.plist")
         let found = try #require(await scan()["1Password"])
         #expect(found.parts.count == 1 && found.data.isEmpty)
+        #expect(found.left.contains { $0.reason.contains("Documents you made") } && !found.left.contains { $0.reason.contains("delete it") })
         #expect(Set(found.left.map { String($0.path.dropFirst(home.path.count + 1)) }) == [
             "Library/Application Support/1Password", "Library/Containers/com.1password.1password",
-            "SystemLibrary/LaunchDaemons/com.1password.1password.updater.plist"])
+            "Library/Group Containers/ABCDE12345.com.1password.1password", "SystemLibrary/LaunchDaemons/com.1password.1password.updater.plist"])
     }
 
     @Test func anOpenAppOrItsHelperBlocksIt() async throws {
@@ -126,9 +191,42 @@ import Testing
         for id in ["com.example.CHAT", "com.example.chat.helper"] {
             let running = Running(apps: [.init(name: "Chat", bundleID: id)])
             #expect(await scan(running: running)["Chat"]?.blockedBy == ["Chat"])
-            #expect(scanner.use(of: "app/" + home.full("AllApps/Chat.app"), running: running).blockedBy == ["Chat"])
+            #expect(scanner.use(of: "app/" + home.full("AllApps/Chat.app"), paths: [], running: running).blockedBy == ["Chat"])
         }
         #expect(await scan(running: Running(apps: [.init(name: "Chatty", bundleID: "com.example.chatty")]))["Chat"]?.blockedBy == [])
+    }
+
+    @Test(arguments: ["AllApps/Sync.app/Contents/MacOS/main", "Library/Caches/com.example.sync/c", "Library/Application Support/Sync/db"])
+    func aBackgroundProgramWithAFileOpenBlocksIt(_ file: String) async throws {
+        try app("AllApps/Sync.app", id: "com.example.sync")
+        for name in ["Library/Caches/com.example.sync/c", "Library/Application Support/Sync/db"] { try home.file(name) }
+        let running = Running(openFiles: [.init(path: home.full(file), program: "syncd")])
+        let found = try #require(await scan(running: running)["Sync"])
+        #expect(found.blockedBy == ["syncd"] && !found.canBeMoved)
+        #expect(await ready(found, running).use[found.id]?.blockedBy == ["syncd"])
+        #expect(await scan(running: Running(openFiles: [.init(path: home.full(file) + "/../../Other", program: "x")]))["Sync"]?.canBeMoved != nil)
+    }
+
+    // MARK: Checking again
+
+    @Test func anUnchangedAppPassesTheSecondCheck() async throws {
+        try app("AllApps/Notes.app", id: "com.example.notes")
+        for file in ["Preferences/com.example.notes.plist", "Application Support/Notes/db"] { try home.file("Library/" + file) }
+        let found = try #require(await scan()["Notes"])
+        #expect(await ready(found).findings == [found])
+        #expect(await ready(found, withData: true).findings == [found.withData()])
+    }
+
+    @Test func changesAfterTheScanAreRespected() async throws {
+        try app("AllApps/Notes.app", id: "com.example.notes")
+        try home.file("Library/Preferences/com.example.notes.plist")
+        let found = try #require(await scan()["Notes"])
+        try home.file("Library/Caches/com.example.notes/new") // Wasn't on screen, so it isn't moved.
+        #expect(await ready(found).findings == [found])
+        try app("AllApps/Notes 2.app", id: "com.example.notes") // Now the settings are shared.
+        #expect(await ready(found).findings.first?.parts.map(\.path) == [home.full("AllApps/Notes.app")])
+        try app("AllApps/Notes.app", id: "com.other.app")
+        #expect(await ready(found).findings.isEmpty)
     }
 
     // MARK: Moving
@@ -163,15 +261,37 @@ import Testing
         #expect(home.exists("Library/Preferences/com.example.notes.plist"))
     }
 
-    @Test func leftoversCanBeClearedAfterFinderRemovesTheApp() throws {
+    /// Like an app that only an administrator can remove.
+    private func locked(_ found: Finding) -> Finding {
+        Finding(id: found.id, place: .app, name: found.name, consequence: .redownloads, what: "w", ifRemoved: "r",
+                parts: found.parts, data: found.data, app: found.app, needsFinder: true)
+    }
+
+    @Test func leftoversCanBeClearedAfterFinderRemovesTheApp() async throws {
         try app("AllApps/Notes.app", id: "com.example.notes")
-        let path = home.full("AllApps/Notes.app")
-        let found = Finding(id: "app/" + path, place: .app, name: "Notes", consequence: .redownloads, what: "w", ifRemoved: "r",
-                            parts: [.init(path: path, bytes: 1), .init(path: "/x", bytes: 1)], needsFinder: true)
-        #expect(!found.canBeMoved && scanner.refreshed(found) == found)
-        try FileManager.default.removeItem(atPath: path)
-        let rest = try #require(scanner.refreshed(found))
-        #expect(rest.canBeMoved && rest.name == "Notes leftovers" && rest.parts.map(\.path) == ["/x"])
+        try home.file("Library/Preferences/com.example.notes.plist")
+        let found = locked(try #require(await scan()["Notes"]))
+        #expect(!found.canBeMoved && scanner.refreshed(found, running: Running()) == found)
+        try FileManager.default.removeItem(atPath: home.full("AllApps/Notes.app"))
+        let rest = try #require(scanner.refreshed(found, running: Running()))
+        #expect(rest.canBeMoved && rest.name == "Notes leftovers" && short(rest.parts) == ["Library/Preferences/com.example.notes.plist"])
+        #expect(await ready(rest).findings == [rest])
+        try app("AllApps/Notes.app", id: "com.example.notes") // Installed again before they were cleared.
+        #expect(await ready(rest).findings.isEmpty)
+    }
+
+    @Test func anAppThatOnlyMovedKeepsItsSettings() async throws {
+        try app("AllApps/Notes.app", id: "com.example.notes")
+        try home.file("Library/Preferences/com.example.notes.plist")
+        let found = locked(try #require(await scan()["Notes"]))
+        let open = Running(apps: [.init(name: "Notes", bundleID: "com.example.notes")])
+        try home.file("AllApps/Work/x")
+        try FileManager.default.moveItem(atPath: home.full("AllApps/Notes.app"), toPath: home.full("AllApps/Work/Notes.app"))
+        let moved = try #require(scanner.refreshed(found, running: open))
+        #expect(moved.name == "Notes" && moved.parts.first?.path == home.full("AllApps/Work/Notes.app") && moved.blockedBy == ["Notes"])
+        // Moved somewhere Fettle doesn't look, but still open.
+        try FileManager.default.moveItem(atPath: home.full("AllApps/Work/Notes.app"), toPath: home.full("Notes.app"))
+        #expect(scanner.refreshed(found, running: open) == nil)
     }
 
     @Test(arguments: ["Documents/a", "Library", "Library/Preferences", "Library/Application Support/Google", "Library/Application Support/x/y",

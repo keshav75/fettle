@@ -7,6 +7,6 @@ let package = Package(
     targets: [
         .target(name: "FettleCore", resources: [.embedInCode("Resources/rules.json"), .embedInCode("Resources/projects.json")]),
         .executableTarget(name: "Fettle", dependencies: ["FettleCore"]),
-        .testTarget(name: "FettleCoreTests", dependencies: ["FettleCore"]),
+        .testTarget(name: "FettleCoreTests", dependencies: ["FettleCore", "Fettle"]),
     ]
 )

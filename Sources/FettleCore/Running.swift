@@ -83,6 +83,15 @@ public struct Running: Sendable {
         return Use(blockedBy: names.union(busy.values.joined()).sorted())
     }
 
+    /// Programs with a file open in any of these.
+    func programs(using paths: [String]) -> Set<String> {
+        let folders = paths.map { $0.lowercased() + "/" }
+        return Set(openFiles.filter { file in
+            let file = file.path.lowercased() + "/"
+            return folders.contains { file.hasPrefix($0) }
+        }.map(\.program))
+    }
+
     /// Which programs are working in a project. A terminal that's only sitting in the folder doesn't count.
     func use(ofProject root: String) -> Use {
         let inside = root.lowercased() + "/"
@@ -99,6 +108,7 @@ public struct Running: Sendable {
     private static func programs(filesUnder home: String) -> Running {
         var ids = [pid_t](repeating: 0, count: 16_384)
         let size = proc_listpids(UInt32(PROC_ALL_PIDS), 0, &ids, Int32(ids.count * MemoryLayout<pid_t>.stride))
+        func isWatched(_ path: String) -> Bool { path.hasPrefix(home) || path.hasPrefix("/Applications/") }
         var names: Set<String> = []
         var files: Set<OpenFile> = []
         var folders: Set<OpenFile> = []
@@ -106,7 +116,7 @@ public struct Running: Sendable {
             guard let name = text(256, { proc_name(id, $0, 256) }) else { continue }
             names.insert(name)
             // A program can also be running from inside a cache folder.
-            if let program = text(4096, { proc_pidpath(id, $0, 4096) }), program.hasPrefix(home) {
+            if let program = text(4096, { proc_pidpath(id, $0, 4096) }), isWatched(program) {
                 files.insert(OpenFile(path: program, program: appName(id) ?? name))
             }
             var paths = proc_vnodepathinfo()
@@ -129,7 +139,7 @@ public struct Running: Sendable {
                 let path = withUnsafeBytes(of: &info.pvip.vip_path) {
                     String(cString: $0.bindMemory(to: CChar.self).baseAddress!)
                 }
-                guard path.hasPrefix(home) else { continue }
+                guard isWatched(path) else { continue }
                 if program == nil { program = appName(id) ?? name }
                 files.insert(OpenFile(path: path, program: program!))
             }

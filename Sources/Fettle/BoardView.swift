@@ -242,6 +242,7 @@ private struct ActionBar: View {
                     .monospacedDigit()
                 Spacer()
             }
+            if model.isChecking { Text("Checking everything once more…").foregroundStyle(.secondary) }
             if model.isWorking { ProgressView().controlSize(.small) }
             if model.latestCleanup(board) == nil || !board.selected.isEmpty {
                 Button("Move to Trash") { Task { await model.moveToTrash(board) } }

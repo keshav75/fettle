@@ -36,6 +36,8 @@ public struct Finding: Identifiable, Sendable, Hashable {
     /// What someone made or saved in an app. Never moved unless they ask for it.
     public private(set) var data: [Part]
     public let left: [Left]
+    /// The app these files belong to.
+    let app: InstalledApp?
     /// Only Finder can remove this app, because it needs an administrator.
     public private(set) var needsFinder: Bool
     public var sharedBytes: Int64
@@ -53,19 +55,36 @@ public struct Finding: Identifiable, Sendable, Hashable {
         return all
     }
 
-    /// The same app after it was removed in Finder, or nil if it left nothing behind.
-    func leftovers() -> Finding? {
+    /// Only what an earlier scan showed too. Something goes by default only if both scans say it can;
+    /// if either one called it someone's data, that's how it's treated.
+    func agreeing(with shown: Finding) -> Finding? {
+        let went = Set(shown.parts.map(\.path)), all = went.union(shown.data.map(\.path))
         var rest = self
-        rest.parts.removeFirst()
+        rest.data = (data + parts.filter { !went.contains($0.path) }).filter { all.contains($0.path) }
+        rest.parts.removeAll { !went.contains($0.path) }
+        return rest.parts.isEmpty && rest.data.isEmpty ? nil : rest
+    }
+
+    func replacing(parts: [Part], data: [Part]) -> Finding {
+        var new = self
+        new.parts = parts
+        new.data = data
+        return new
+    }
+
+    /// What's left of an app that has been removed.
+    func asLeftovers() -> Finding {
+        var rest = self
+        rest.parts.removeAll { $0.path == app?.path }
         rest.needsFinder = false
         rest.name += " leftovers"
         rest.what = "Files from an app you've removed."
         rest.ifRemoved = "If you install the app again, it starts fresh."
-        return rest.parts.isEmpty && rest.data.isEmpty ? nil : rest
+        return rest
     }
 
     public init(id: String, place: Place = .cache, name: String, consequence: Consequence, what: String, ifRemoved: String,
-                changed: Date? = nil, parts: [Part], data: [Part] = [], left: [Left] = [], needsFinder: Bool = false, sharedBytes: Int64 = 0, unreadable: Int = 0, blockedBy: [String] = []) {
+                changed: Date? = nil, parts: [Part], data: [Part] = [], left: [Left] = [], app: InstalledApp? = nil, needsFinder: Bool = false, sharedBytes: Int64 = 0, unreadable: Int = 0, blockedBy: [String] = []) {
         self.id = id
         self.place = place
         self.name = name
@@ -76,6 +95,7 @@ public struct Finding: Identifiable, Sendable, Hashable {
         self.parts = parts
         self.data = data
         self.left = left
+        self.app = app
         self.needsFinder = needsFinder
         self.sharedBytes = sharedBytes
         self.unreadable = unreadable
@@ -86,7 +106,9 @@ public struct Finding: Identifiable, Sendable, Hashable {
     public func keeping(_ paths: Set<String>) -> Finding? {
         var rest = self
         rest.parts.removeAll { !paths.contains($0.path) }
-        return rest.parts.isEmpty ? nil : rest
+        rest.data.removeAll { !paths.contains($0.path) }
+        guard !rest.parts.isEmpty || parts.isEmpty && !rest.data.isEmpty else { return nil }
+        return app != nil && parts.first?.path == app?.path && rest.parts.first?.path != app?.path ? rest.asLeftovers() : rest
     }
 }
 
@@ -103,23 +125,23 @@ public enum ScanEvent: Sendable {
     case started(total: Int)
     /// One more place was measured. The finding is nil when it was too small to list.
     case measured(Finding?)
-    /// Projects that were left out because they changed recently.
+    /// More projects that were left out because they changed recently.
     case recent(Int)
 
     /// Measures four places at a time in the background and reports each as soon as it's done.
     static func stream<Item: Sendable>(_ find: @escaping @Sendable (_ report: (ScanEvent) -> Void) -> [Item],
-                                       measure: @escaping @Sendable (Item) -> Finding?) -> AsyncStream<ScanEvent> {
+                                       measure: @escaping @Sendable (Item) -> [ScanEvent]) -> AsyncStream<ScanEvent> {
         AsyncStream { continuation in
             let task = Task.detached(priority: .userInitiated) {
                 var waiting = find { continuation.yield($0) }[...]
                 continuation.yield(.started(total: waiting.count))
-                await withTaskGroup(of: Finding?.self) { group in
+                await withTaskGroup(of: [ScanEvent].self) { group in
                     for _ in 0..<4 {
                         if let next = waiting.popFirst() { group.addTask { measure(next) } }
                     }
-                    while let finding = await group.next() {
+                    while let events = await group.next() {
                         if Task.isCancelled { break }
-                        continuation.yield(.measured(finding))
+                        for event in events { continuation.yield(event) }
                         if let next = waiting.popFirst() { group.addTask { measure(next) } }
                     }
                 }
@@ -184,7 +206,7 @@ public struct Scanner: Sendable {
 
     /// Scans in the background and reports each place as soon as it's measured.
     public func scan(running: Running) -> AsyncStream<ScanEvent> {
-        ScanEvent.stream({ _ in candidates() }) { measure($0, running: running) }
+        ScanEvent.stream({ _ in candidates() }) { [.measured(measure($0, running: running))] }
     }
 
     private func measure(_ candidate: Candidate, running: Running) -> Finding? {

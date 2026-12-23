@@ -1,97 +1,253 @@
 [
   {
-    "id": "node-modules", "folder": "node_modules", "beside": ["package.json"], "consequence": "redownloads",
-    "what": "Packages this project downloaded.",
-    "restore": [
-      { "file": "pnpm-lock.yaml", "run": "pnpm install" },
-      { "file": "yarn.lock", "run": "yarn install" },
-      { "file": "bun.lock", "run": "bun install" },
-      { "file": "bun.lockb", "run": "bun install" },
-      { "file": "package-lock.json", "run": "npm install" }
+    "id": "node-modules",
+    "folder": "node_modules",
+    "beside": [
+      "package.json"
     ],
-    "otherwise": "This project has no lock file, so `npm install` may bring newer versions than you had."
+    "consequence": "redownloads",
+    "what": "Packages this project downloaded. Changes you made to them by hand are lost.",
+    "restore": [
+      {
+        "file": "pnpm-lock.yaml",
+        "run": "pnpm install"
+      },
+      {
+        "file": "yarn.lock",
+        "run": "yarn install"
+      },
+      {
+        "file": "bun.lock",
+        "run": "bun install"
+      },
+      {
+        "file": "bun.lockb",
+        "run": "bun install"
+      },
+      {
+        "file": "package-lock.json",
+        "run": "npm install"
+      }
+    ],
+    "otherwise": "Run `npm install` in the project folder. There's no lock file, so you may get newer versions than you had."
   },
   {
-    "id": "next", "folder": ".next", "beside": ["package.json"], "consequence": "rebuilds",
+    "id": "next",
+    "folder": ".next",
+    "beside": [
+      "package.json"
+    ],
+    "consequence": "rebuilds",
     "what": "Pages Next.js has already built. It builds them again the next time you run the project."
   },
   {
-    "id": "nuxt", "folder": ".nuxt", "beside": ["package.json"], "consequence": "rebuilds",
+    "id": "nuxt",
+    "folder": ".nuxt",
+    "beside": [
+      "package.json"
+    ],
+    "consequence": "rebuilds",
     "what": "Files Nuxt has already built. It builds them again the next time you run the project."
   },
   {
-    "id": "svelte-kit", "folder": ".svelte-kit", "beside": ["package.json"], "consequence": "rebuilds",
+    "id": "svelte-kit",
+    "folder": ".svelte-kit",
+    "beside": [
+      "package.json"
+    ],
+    "consequence": "rebuilds",
     "what": "Files SvelteKit has already built. It builds them again the next time you run the project."
   },
   {
-    "id": "angular", "folder": ".angular", "beside": ["package.json"], "consequence": "rebuilds",
+    "id": "angular",
+    "folder": ".angular",
+    "beside": [
+      "package.json"
+    ],
+    "consequence": "rebuilds",
     "what": "Angular's build cache. The next build takes longer."
   },
   {
-    "id": "turbo", "folder": ".turbo", "beside": ["package.json"], "consequence": "rebuilds",
+    "id": "turbo",
+    "folder": ".turbo",
+    "beside": [
+      "package.json"
+    ],
+    "consequence": "rebuilds",
     "what": "Turborepo's build cache. The next build takes longer."
   },
   {
-    "id": "parcel", "folder": ".parcel-cache", "beside": ["package.json"], "consequence": "rebuilds",
+    "id": "parcel",
+    "folder": ".parcel-cache",
+    "beside": [
+      "package.json"
+    ],
+    "consequence": "rebuilds",
     "what": "Parcel's build cache. The next build takes longer."
   },
   {
-    "id": "python-dot-venv", "folder": ".venv", "inside": ["pyvenv.cfg"], "consequence": "redownloads",
-    "beside": ["uv.lock", "poetry.lock", "Pipfile.lock", "requirements.txt", "pyproject.toml"],
+    "id": "python-dot-venv",
+    "folder": ".venv",
+    "inside": [
+      "pyvenv.cfg"
+    ],
+    "consequence": "redownloads",
+    "beside": [
+      "uv.lock",
+      "poetry.lock",
+      "Pipfile.lock",
+      "requirements.txt",
+      "pyproject.toml"
+    ],
     "what": "The Python packages this project uses. Anything you installed by hand and didn't write down in the project is lost.",
     "restore": [
-      { "file": "uv.lock", "run": "uv sync" },
-      { "file": "poetry.lock", "run": "poetry install" },
-      { "file": "Pipfile.lock", "run": "pipenv sync" },
-      { "file": "requirements.txt", "run": "python3 -m venv .venv && .venv/bin/pip install -r requirements.txt" }
+      {
+        "file": "uv.lock",
+        "run": "uv sync"
+      },
+      {
+        "file": "poetry.lock",
+        "run": "poetry install"
+      },
+      {
+        "file": "Pipfile.lock",
+        "run": "pipenv sync"
+      },
+      {
+        "file": "requirements.txt",
+        "run": "python3 -m venv .venv && .venv/bin/pip install -r requirements.txt"
+      }
     ],
-    "otherwise": "This project has no lock file, so you may get newer versions than you had."
+    "otherwise": "There's no lock file, so make a new environment and install what the project lists. You may get newer versions than you had."
   },
   {
-    "id": "python-venv", "folder": "venv", "inside": ["pyvenv.cfg"], "consequence": "redownloads",
-    "beside": ["requirements.txt", "pyproject.toml"],
+    "id": "python-venv",
+    "folder": "venv",
+    "inside": [
+      "pyvenv.cfg"
+    ],
+    "consequence": "redownloads",
+    "beside": [
+      "requirements.txt",
+      "pyproject.toml"
+    ],
     "what": "The Python packages this project uses. Anything you installed by hand and didn't write down in the project is lost.",
     "restore": [
-      { "file": "requirements.txt", "run": "python3 -m venv venv && venv/bin/pip install -r requirements.txt" }
+      {
+        "file": "requirements.txt",
+        "run": "python3 -m venv venv && venv/bin/pip install -r requirements.txt"
+      }
     ],
-    "otherwise": "This project has no list of exact versions, so you may get newer ones than you had."
+    "otherwise": "There's no list of exact versions, so make a new environment and install what the project lists. You may get newer versions than you had."
   },
   {
-    "id": "rust", "folder": "target", "beside": ["Cargo.toml"], "consequence": "rebuilds",
+    "id": "rust",
+    "folder": "target",
+    "beside": [
+      "Cargo.toml"
+    ],
+    "consequence": "rebuilds",
     "what": "Everything Rust has built for this project, including finished programs.",
-    "restore": [{ "run": "cargo build" }]
+    "restore": [
+      {
+        "run": "cargo build"
+      }
+    ],
+    "inside": [
+      "CACHEDIR.TAG",
+      ".rustc_info.json"
+    ]
   },
   {
-    "id": "maven", "folder": "target", "beside": ["pom.xml"], "consequence": "rebuilds",
+    "id": "maven",
+    "folder": "target",
+    "beside": [
+      "pom.xml"
+    ],
+    "consequence": "rebuilds",
     "what": "Everything Maven has built for this project, including finished programs.",
-    "restore": [{ "run": "mvn package" }]
+    "restore": [
+      {
+        "run": "mvn package"
+      }
+    ],
+    "inside": [
+      "maven-status",
+      "maven-archiver"
+    ]
   },
   {
-    "id": "gradle-build", "folder": "build", "beside": ["build.gradle", "build.gradle.kts"], "consequence": "review",
-    "what": "Everything Gradle has built here. Check first if you kept a finished app here, such as an APK you released."
+    "id": "gradle-build",
+    "folder": "build",
+    "beside": [
+      "build.gradle",
+      "build.gradle.kts"
+    ],
+    "consequence": "review",
+    "what": "Everything Gradle has built here. Check first if you kept a finished app here, such as an APK you released.",
+    "inside": [
+      "intermediates",
+      "kotlin",
+      "tmp",
+      "libs"
+    ]
   },
   {
-    "id": "gradle-cache", "folder": ".gradle", "consequence": "rebuilds",
-    "beside": ["build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts"],
+    "id": "gradle-cache",
+    "folder": ".gradle",
+    "consequence": "rebuilds",
+    "beside": [
+      "build.gradle",
+      "build.gradle.kts",
+      "settings.gradle",
+      "settings.gradle.kts"
+    ],
     "what": "Gradle's notes about what it has already built. The next build takes longer."
   },
   {
-    "id": "cocoapods", "folder": "Pods", "beside": ["Podfile.lock"], "consequence": "redownloads",
+    "id": "cocoapods",
+    "folder": "Pods",
+    "beside": [
+      "Podfile.lock"
+    ],
+    "consequence": "redownloads",
     "what": "Libraries this iOS or Mac project downloaded.",
-    "restore": [{ "run": "pod install" }]
+    "restore": [
+      {
+        "run": "pod install"
+      }
+    ],
+    "inside": [
+      "Manifest.lock"
+    ]
   },
   {
-    "id": "swift", "folder": ".build", "beside": ["Package.swift"], "consequence": "rebuilds",
+    "id": "swift",
+    "folder": ".build",
+    "beside": [
+      "Package.swift"
+    ],
+    "consequence": "rebuilds",
     "what": "Everything Swift has built for this project, and packages it downloaded.",
-    "restore": [{ "run": "swift build" }]
+    "restore": [
+      {
+        "run": "swift build"
+      }
+    ],
+    "holdsRepositories": true
   },
   {
-    "id": "dart", "folder": ".dart_tool", "beside": ["pubspec.yaml"], "consequence": "redownloads",
+    "id": "dart",
+    "folder": ".dart_tool",
+    "beside": [
+      "pubspec.yaml"
+    ],
+    "consequence": "redownloads",
     "what": "Dart and Flutter's working files for this project.",
-    "restore": [{ "run": "flutter pub get" }]
-  },
-  {
-    "id": "flutter-build", "folder": "build", "beside": ["pubspec.yaml"], "consequence": "review",
-    "what": "Everything Flutter has built here. Check first if you kept a finished app here, such as one you released."
+    "restore": [
+      {
+        "run": "flutter pub get"
+      }
+    ]
   }
 ]

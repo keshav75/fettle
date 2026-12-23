@@ -7,6 +7,10 @@ public struct Measurement: Sendable, Equatable {
     public var sharedBytes: Int64 = 0
     public var files = 0
     public var unreadable = 0
+    /// When any file in here last changed or arrived.
+    public var newest = Date.distantPast
+    /// There's a git repository somewhere inside.
+    public var holdsRepository = false
 }
 
 public enum Sizer {
@@ -27,14 +31,20 @@ public enum Sizer {
         var links: [UInt64: Shared] = [:]
         var clones: [UInt64: Shared] = [:]
         var visited = 0
+        var newest = 0
         while let entry = fts_read(tree) {
             visited += 1
             if visited % 512 == 0, isCancelled() { return nil }
+            let length = Int(entry.pointee.fts_pathlen)
+            if length > 5, entry.pointee.fts_level > 0, memcmp(entry.pointee.fts_path + length - 5, "/.git", 5) == 0 {
+                result.holdsRepository = true
+            }
             switch Int32(entry.pointee.fts_info) {
             case FTS_F, FTS_SL, FTS_SLNONE, FTS_DEFAULT:
                 guard let info = entry.pointee.fts_statp?.pointee else { continue }
                 let bytes = Int64(info.st_blocks) * 512
                 result.files += 1
+                newest = max(newest, info.st_mtimespec.tv_sec, info.st_birthtimespec.tv_sec)
                 let clone = bytes > 0 ? cloneInfo(entry.pointee.fts_accpath) : nil
                 let own = min(clone?.own ?? bytes, bytes)
                 if info.st_nlink > 1 {
@@ -59,6 +69,7 @@ public enum Sizer {
                 break
             }
         }
+        if newest > 0 { result.newest = Date(timeIntervalSince1970: TimeInterval(newest)) }
         for shared in Array(links.values) + Array(clones.values) {
             if shared.seen >= shared.copies { result.bytes += shared.bytes } else { result.sharedBytes += shared.bytes }
         }

@@ -100,7 +100,7 @@ public struct PathGuard: Sendable {
         if place == .app, isApp(path) { return try checkLinks(path) }
         guard path.hasPrefix(home + "/") else { throw .outsideAllowedPlaces }
 
-        let relative = String(path.dropFirst(home.count + 1)).lowercased()
+        let relative = folded(String(path.dropFirst(home.count + 1)))
         switch place {
         case .cache:
             guard Self.isAllowed(relative) else { throw .outsideAllowedPlaces }

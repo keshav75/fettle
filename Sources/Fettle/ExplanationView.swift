@@ -73,7 +73,7 @@ private struct DataChoice: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Passage(title: "Your data in this app", text: "\(finding.dataBytes.size) of things the app saved for you, such as documents, messages, sign-ins or downloads. This may be the only copy, so it stays unless you tick the box.")
+            Passage(title: "Your data in this app", text: "\(finding.dataBytes.size) of things the app saved for you, such as documents, messages or downloads. This may be the only copy, so it stays unless you tick the box.")
             Toggle("Move my data to the Trash too", isOn: .init(
                 get: { board.withData.contains(finding.id) },
                 set: { if $0 { board.withData.insert(finding.id) } else { board.withData.remove(finding.id) } }))

@@ -36,10 +36,8 @@ final class Board {
     init(_ place: Place) { self.place = place }
 
     var totalBytes: Int64 { findings.reduce(0) { $0 + $1.bytes } }
-    var selection: [Finding] {
-        findings.filter { selected.contains($0.id) }.map { withData.contains($0.id) ? $0.withData() : $0 }
-    }
-    var selectedBytes: Int64 { selection.reduce(0) { $0 + $1.bytes } }
+    var chosen: [Finding] { findings.filter { selected.contains($0.id) } }
+    var selectedBytes: Int64 { chosen.reduce(0) { $0 + $1.bytes + (withData.contains($1.id) ? $1.dataBytes : 0) } }
     var focusedFinding: Finding? { findings.first { $0.id == focused } }
 
     /// Caches are grouped by what happens next, projects and apps by how long they've been left alone.
@@ -122,8 +120,19 @@ final class Board {
         }
     }
 
-    /// Takes out what was moved, or brings back what was put back.
-    func keep(_ paths: Set<String>, of list: [Finding]) {
+    /// Takes out what was moved. Every choice is cleared too, so a box ticked last time can't count next time.
+    func took(_ moved: Set<String>) {
+        before = findings
+        selected = []
+        withData = []
+        show(before, without: moved)
+    }
+
+    /// Shows the list from before the cleanup again, apart from what's still in the Trash.
+    func gotBack(allExcept away: Set<String>) { show(before, without: away) }
+
+    private func show(_ list: [Finding], without gone: Set<String>) {
+        let paths = Set(list.flatMap { ($0.parts + $0.data).map(\.path) }).subtracting(gone)
         withAnimation(.snappy) { findings = list.compactMap { $0.keeping(paths) } }
         selected.formIntersection(findings.map(\.id))
         if focusedFinding == nil { focused = findings.first?.id }
