@@ -15,29 +15,48 @@ func folded(_ name: String) -> String {
 /// Whenever it can't be sure, the answer is the one that leaves things alone.
 struct Git {
     private var indexes: [String: Index?] = [:]
-    /// Folders whose files belong to a repository that isn't directly in them.
-    private var covered: [String] = []
+    /// Repositories whose files aren't next to them, or whose own folder isn't called `.git`.
+    private var elsewhere: [(place: String, folder: String)] = []
 
-    /// Folders that version control tools keep their records in. Fettle can only read git's.
-    static let repositoryNames: Set<String> = [".git", ".hg", ".jj", ".svn", ".bzr", ".pijul", "_darcs"]
+    /// What version control tools keep their records in. Fettle can only read git's.
+    static let repositoryNames: Set<String> = [".git", ".hg", ".jj", ".sl", ".svn", ".bzr", ".pijul", "_darcs", ".fslckout", "_FOSSIL_", "CVS"]
+    private static let otherRecords = repositoryNames.subtracting([".git", "CVS"]) + ["CVS/Entries"] // "cvs" alone can be someone's CVs.
 
-    /// Remembers a repository whose settings say its files are somewhere else.
+    /// Remembers where the files of the repository in this folder are, if that's somewhere else.
     mutating func note(_ root: String) {
-        if let place = Self.filesElsewhere(root) { covered.append(place) }
+        guard let folder = Self.folder(root) else { return }
+        for place in Self.places(folder) where place != root { elsewhere.append((place, folder)) }
     }
 
-    func isCoveredFromElsewhere(_ path: String) -> Bool { covered.contains { path.utf8.starts(with: ($0 + "/").utf8) } }
+    /// Remembers a repository whose own folder has another name. Its files are next to it, unless its settings say otherwise.
+    mutating func note(folder: String) {
+        let places = Self.places(folder)
+        for place in places { elsewhere.append((place, folder)) }
+        if places.isEmpty, ProjectScanner.exists(folder + "/index") { elsewhere.append(((folder as NSString).deletingLastPathComponent, folder)) }
+    }
+
+    /// Whether anything in this folder may be saved in one of those. Only right once everything has been searched.
+    mutating func isTrackedFromElsewhere(_ path: String) -> Bool {
+        let inside = folded(path) + "/"
+        return elsewhere.contains { place, folder in
+            let around = folded(place) + "/"
+            if around.utf8.starts(with: inside.utf8) { return true }
+            guard inside.utf8.starts(with: around.utf8) else { return false }
+            return index(folder)?.holds(String(decoding: path.utf8.dropFirst(place.utf8.count + 1), as: UTF8.self)) ?? true
+        }
+    }
 
     /// Whether anything in this folder may be saved in a repository, looking at every one it could be part of.
     mutating func mayTrack(_ path: String, home: String) -> Bool {
-        for folder in Self.folders(above: path, home: home) {
-            if Self.repositoryNames.contains(where: { $0 != ".git" && ProjectScanner.exists(folder + "/" + $0) }) { return true }
+        for folder in Self.folders(above: path, home: home) where Self.otherRecords.contains(where: { ProjectScanner.exists(folder + "/" + $0) }) {
+            return true
         }
         for root in Self.repositories(above: path, home: home) {
-            if Self.filesElsewhere(root) != nil { return true }
-            if indexes[root] == nil { indexes[root] = .some(Self.folder(root).flatMap(Index.init)) }
+            guard let folder = Self.folder(root), !Self.places(folder).contains(where: { $0 != root }) else { return true }
+            // Has no files of its own. Its worktrees do, and each keeps its own list.
+            if Self.settings("bare", in: folder) == ["true"], !ProjectScanner.exists(folder + "/index") { continue }
             let relative = String(decoding: path.utf8.dropFirst(root.utf8.count + 1), as: UTF8.self)
-            guard case let index?? = indexes[root], !index.holds(relative) else { return true }
+            guard let index = index(folder), !index.holds(relative) else { return true }
             // A submodule keeps its own list. If that's missing, there's no telling what's saved in it.
             var above = (relative as NSString).deletingLastPathComponent
             while !above.isEmpty {
@@ -47,6 +66,16 @@ struct Git {
         }
         return false
     }
+
+    private mutating func index(_ folder: String) -> Index? {
+        if let known = indexes[folder] { return known }
+        let index = Index(folder)
+        indexes.updateValue(index, forKey: folder)
+        return index
+    }
+
+    /// Whether this is a repository's own folder, whatever it's called.
+    static func isFolder(_ path: String) -> Bool { ["HEAD", "objects", "refs"].allSatisfy { ProjectScanner.exists(path + "/" + $0) } }
 
     /// Every folder above this one that has a `.git`, innermost first, up to and including home.
     static func repositories(above path: String, home: String) -> [String] {
@@ -63,30 +92,59 @@ struct Git {
         return found
     }
 
-    /// Where the repository's files are, if its settings say that isn't the folder it's in.
-    private static func filesElsewhere(_ root: String) -> String? {
-        guard let folder = folder(root) else { return nil }
-        for file in ["/config", "/config.worktree"] {
-            guard let text = try? String(contentsOfFile: folder + file, encoding: .utf8) else { continue }
-            for line in text.split(whereSeparator: \.isNewline) {
-                let setting = (line.split(separator: "]").last ?? "").split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
-                guard setting.count == 2, setting[0].lowercased() == "worktree" else { continue }
-                let value = setting[1].trimmingCharacters(in: CharacterSet(charactersIn: "\""))
-                let place = (value.hasPrefix("/") ? value : folder + "/" + value)
-                let real = realpath(place, nil).map { pointer in
-                    defer { free(pointer) }
-                    return String(cString: pointer)
-                } ?? (place as NSString).standardizingPath
-                return real == root ? nil : real
+    /// Where a repository's files are, if its settings say so.
+    private static func places(_ folder: String) -> [String] {
+        settings("worktree", in: folder).map { value in
+            let place = value.hasPrefix("/") ? value : folder + "/" + value
+            guard let real = realpath(place, nil) else { return (place as NSString).standardizingPath }
+            defer { free(real) }
+            return String(cString: real)
+        }
+    }
+
+    /// Every value of a setting in a repository's own settings: https://git-scm.com/docs/git-config#_syntax
+    private static func settings(_ name: String, in folder: String) -> [String] {
+        ["/config", "/config.worktree"].flatMap { file -> [String] in
+            let text = String(decoding: FileManager.default.contents(atPath: folder + file) ?? Data(), as: UTF8.self)
+            return text.replacingOccurrences(of: "\\\r\n", with: "").replacingOccurrences(of: "\\\n", with: "").split(whereSeparator: \.isNewline).compactMap { line in
+                var line = line.drop(while: \.isWhitespace)
+                // A setting can follow its section's name on the same line.
+                if line.first == "[" { line = plain(line, until: "]").rest }
+                let (key, value) = plain(line, until: "=")
+                guard key.trimmingCharacters(in: .whitespaces).lowercased() == name else { return nil }
+                return plain(value, until: nil).text.trimmingCharacters(in: .whitespaces)
             }
         }
-        return nil
+    }
+
+    /// Reads up to a character, or to the end or a comment, without quotes and escapes. `rest` is what comes after.
+    private static func plain(_ line: Substring, until end: Character?) -> (text: String, rest: Substring) {
+        var text = "", isQuoted = false, isEscaped = false
+        for index in line.indices {
+            let letter = line[index]
+            if isEscaped {
+                text.append(letter == "t" ? "\t" : letter == "n" ? "\n" : letter)
+                isEscaped = false
+            } else if letter == "\\" {
+                isEscaped = true
+            } else if letter == "\"" {
+                isQuoted.toggle()
+            } else if !isQuoted, letter == end {
+                return (text, line[line.index(after: index)...])
+            } else if !isQuoted, letter == ";" || letter == "#" {
+                return (text, "")
+            } else {
+                text.append(letter)
+            }
+        }
+        return (text, "")
     }
 
     /// Commits, pulls, and an editor that has the project open all change these.
-    static func lastUsed(_ root: String) -> Date {
-        guard let folder = folder(root) else { return .distantFuture }
-        return ["HEAD", "index", "logs/HEAD", "FETCH_HEAD"].map { ProjectScanner.date(folder + "/" + $0) }.max()!
+    static func lastUsed(_ root: String) -> Date { folder(root).map(lastUsed(in:)) ?? .distantFuture }
+
+    static func lastUsed(in folder: String) -> Date {
+        ["HEAD", "index", "logs/HEAD", "FETCH_HEAD"].map { ProjectScanner.date(folder + "/" + $0) }.max()!
     }
 
     /// Usually `.git`, but in a worktree or submodule that's a small file saying where the real one is.

@@ -20,11 +20,13 @@ public struct ProjectKind: Codable, Sendable, Identifiable {
     public let beside: [String]
     /// More proof: at least one of these is in it.
     public let inside: [String]?
-    /// Everything the tool puts at the top of the folder. Any other name means someone keeps their own files there.
-    /// A name ending in "/" is a folder.
+    /// What the tool itself puts at the top of the folder. A name ending in "/" is a folder.
+    /// Any other name means someone keeps their own files there, unless one of the next two says otherwise.
     public let only: [String]?
-    /// Every folder in it was put there by the tool only if it has this file.
+    /// Other folders are fine if they have this in them, such as a package's `package.json`.
     public let eachHas: String?
+    /// The tool's own list of what it put here. If it's there, other folders have to be on it.
+    public let listedIn: String?
     /// The tool itself downloads repositories into this folder. Anywhere else, one means someone's own work.
     public let holdsRepositories: Bool?
     public let consequence: Consequence
@@ -35,19 +37,39 @@ public struct ProjectKind: Codable, Sendable, Identifiable {
 
     /// Whether the folder has only what the tool puts there, as far as its top level shows.
     func holdsNothingElse(_ path: String) -> Bool {
-        guard only != nil || eachHas != nil else { return true }
+        guard only != nil || eachHas != nil || listedIn != nil else { return true }
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: path) else { return false }
+        let listed = listedIn.flatMap { ProjectScanner.exists(path + "/" + $0) ? Self.packages(in: path + "/" + $0) : nil }
+
+        func isPackage(_ name: String) -> Bool {
+            guard eachHas != nil || listedIn != nil else { return false }
+            let place = path + "/" + name
+            // Tools link to packages that are kept elsewhere. Only the link would go.
+            if ProjectScanner.isLink(place) { return true }
+            guard ProjectScanner.isFolder(place) else { return false }
+            if let eachHas, !ProjectScanner.exists(place + "/" + eachHas) { return false }
+            return listed?.contains(name) ?? true
+        }
         return names.allSatisfy { name in
             let isFolder = ProjectScanner.isFolder(path + "/" + name)
-            let isKnown = only?.contains { $0.hasSuffix("/") ? isFolder && Glob.matches(name, String($0.dropLast())) : Glob.matches(name, $0) } ?? true
-            // A link was made by the tool too. Packages in a scope, such as `@types`, are one level further down.
-            if !isKnown { return ProjectScanner.isLink(path + "/" + name) && eachHas != nil }
-            guard let eachHas, isFolder, !name.hasPrefix(".") else { return true }
-            guard name.hasPrefix("@") else { return ProjectScanner.exists(path + "/" + name + "/" + eachHas) }
-            let scoped = (try? FileManager.default.contentsOfDirectory(atPath: path + "/" + name)) ?? []
-            return scoped.allSatisfy { $0 == ".DS_Store" || !ProjectScanner.isFolder("\(path)/\(name)/\($0)") && ProjectScanner.isLink("\(path)/\(name)/\($0)")
-                || ProjectScanner.exists("\(path)/\(name)/\($0)/\(eachHas)") }
+            if only?.contains(where: { $0.hasSuffix("/") ? isFolder && Glob.matches(name, String($0.dropLast())) : Glob.matches(name, $0) }) == true { return true }
+            // Packages in a scope, such as `@types`, are one level further down.
+            guard isFolder, name.hasPrefix("@") else { return isPackage(name) }
+            guard let scoped = try? FileManager.default.contentsOfDirectory(atPath: path + "/" + name) else { return false }
+            return scoped.allSatisfy { $0 == ".DS_Store" || $0.hasPrefix(".") && ProjectScanner.isFolder("\(path)/\(name)/\($0)") || isPackage(name + "/" + $0) }
         }
+    }
+
+    /// The names in npm's list of packages or CocoaPods' list of pods. Empty if it can't be read, so nothing counts as listed.
+    private static func packages(in file: String) -> Set<String> {
+        guard let data = FileManager.default.contents(atPath: file) else { return [] }
+        if data.first == UInt8(ascii: "{") {
+            let list = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["packages"] as? [String: Any]
+            return Set((list ?? [:]).keys.filter { $0.hasPrefix("node_modules/") }.map { String($0.dropFirst(13)) })
+        }
+        // A line such as `  - Firebase/Core (10.0.0):`, where the folder is called Firebase.
+        return Set(String(decoding: data, as: UTF8.self).split(whereSeparator: \.isNewline).filter { $0.hasPrefix("  - ") }
+            .compactMap { $0.dropFirst(4).drop { $0 == "\"" }.split { "/ (\":".contains($0) }.first.map(String.init) })
     }
 
     public static func load() throws -> [ProjectKind] {
@@ -110,16 +132,37 @@ public struct ProjectScanner: Sendable {
         return PathGuard.notProjects.contains(parts[0]) || parts.contains { $0.hasPrefix(".") } ? nil : path
     }
 
-    func projects() -> [Project] {
-        var found: [String: Project] = [:]
+    /// What a search has come across so far.
+    private struct Search {
         var git = Git()
-        for folder in searchFolders { search(folder, git: &git, into: &found) }
-        return found.values.filter { !$0.folders.isEmpty }.sorted { $0.root < $1.root }
+        var found: [String: Project] = [:]
+        /// Tool folders that are links, and where they lead.
+        var links: [(root: String, target: String)] = []
+
+        /// Settles what can only be known once everything has been searched.
+        mutating func finish() {
+            for link in links {
+                // Two copies of a project can share one `node_modules`. It's in use when either of them is.
+                let target = link.target + "/", changed = found[link.root]?.changed ?? .distantPast
+                for (root, project) in found where root != link.root {
+                    let isShared = project.folders.contains { folder in target.hasPrefix(folder.path + "/") }
+                    if isShared { found[root]?.changed = max(project.changed, changed) }
+                }
+            }
+            for root in found.keys { found[root]!.folders.removeAll { git.isTrackedFromElsewhere($0.path) } }
+        }
+    }
+
+    func projects() -> [Project] {
+        var search = Search()
+        for folder in searchFolders { look(in: folder, &search) }
+        search.finish()
+        return search.found.values.filter { !$0.folders.isEmpty }.sorted { $0.root < $1.root }
     }
 
     /// A project is a git repository, or else the outermost folder with a project file such as `package.json`.
     /// Repositories inside a repository are used together, so a change in one counts for all of them.
-    private func search(_ folder: String, git: inout Git, into found: inout [String: Project]) {
+    private func look(in folder: String, _ search: inout Search) {
         guard let start = strdup(folder) else { return }
         defer { free(start) }
         var starts: [UnsafeMutablePointer<CChar>?] = [start, nil]
@@ -129,15 +172,14 @@ public struct ProjectScanner: Sendable {
         let manifests = Set(kinds.flatMap(\.beside))
         var roots: [(level: Int, path: String)] = []
         var families: [String: [String]] = [:], strays: [String: [String]] = [:]
-        let above = Git.repositories(above: folder, home: pathGuard.home).filter { $0 != pathGuard.home }.map(Git.lastUsed).max()
+        let above = Git.repositories(above: folder, home: pathGuard.home).filter { $0 != pathGuard.home }.map { Git.lastUsed($0) }.max()
         defer {
             for (outer, inner) in families {
-                let newest = max(([outer] + inner).map { found[$0]!.changed }.max()!, above ?? .distantPast)
-                for root in [outer] + inner { found[root]!.changed = newest }
+                let newest = max(([outer] + inner).map { search.found[$0]!.changed }.max()!, above ?? .distantPast)
+                for root in [outer] + inner { search.found[root]!.changed = newest }
             }
             // Its own folders may be used by the repositories in it, but not the other way around.
-            for (outer, inner) in strays { found[outer]!.changed = (inner + [outer]).map { found[$0]!.changed }.max()! }
-            for root in Set(families.keys).union(families.values.joined()) { found[root]!.folders.removeAll { git.isCoveredFromElsewhere($0.path) } }
+            for (outer, inner) in strays { search.found[outer]!.changed = (inner + [outer]).map { search.found[$0]!.changed }.max()! }
         }
         var visited = 0
         while let entry = fts_read(tree) {
@@ -148,15 +190,20 @@ public struct ProjectScanner: Sendable {
             case FTS_D:
                 let path = String(cString: entry.pointee.fts_path)
                 let name = (path as NSString).lastPathComponent
-                if PathGuard.projectFolders.contains(name.lowercased()), let root = roots.last?.path {
-                    if let kind = kind(of: path) {
-                        found[root]!.changed = max(found[root]!.changed, Self.newest(in: path))
-                        if (try? pathGuard.check(path, in: .project)) != nil, !git.mayTrack(path, home: pathGuard.home) {
-                            found[root]!.folders.append(Folder(path: path, kind: kind))
-                        }
-                        fts_set(tree, entry, FTS_SKIP)
-                        continue
-                    }
+                // If it may be saved in a repository, it's part of the project, so every file in it is looked at below.
+                if PathGuard.projectFolders.contains(name.lowercased()), let root = roots.last?.path, let kind = kind(of: path),
+                   !search.git.mayTrack(path, home: pathGuard.home) {
+                    search.found[root]!.changed = max(search.found[root]!.changed, Self.newest(in: path))
+                    if (try? pathGuard.check(path, in: .project)) != nil { search.found[root]!.folders.append(Folder(path: path, kind: kind)) }
+                    fts_set(tree, entry, FTS_SKIP)
+                    continue
+                }
+                if name != ".git", Git.isFolder(path) {
+                    // Git's own folder can have any name, and its files can be anywhere.
+                    search.git.note(folder: path)
+                    if let root = roots.last?.path { search.found[root]!.changed = max(search.found[root]!.changed, Git.lastUsed(in: path)) }
+                    fts_set(tree, entry, FTS_SKIP)
+                    continue
                 }
                 // Nothing in these is a project, but inside a project a change in one still counts.
                 if level > 0, name == ".git" || roots.isEmpty && (name == "node_modules" || PathGuard.isPackage(name)) {
@@ -169,18 +216,24 @@ public struct ProjectScanner: Sendable {
                     let outer = roots.first { Self.exists($0.path + "/.git") }?.path
                     if let outer { families[outer, default: []].append(path) } else { families[path, default: []] += [] }
                     if let stray = roots.first?.path, stray != outer { strays[stray, default: []].append(path) }
-                    if isRepository { git.note(path) }
+                    if isRepository { search.git.note(path) }
                     roots.append((level, path))
-                    found[path] = Project(root: path, changed: isRepository ? Git.lastUsed(path) : .distantPast)
+                    search.found[path] = Project(root: path, changed: isRepository ? Git.lastUsed(path) : .distantPast)
                 }
             case FTS_DP:
                 if roots.last?.level == level { roots.removeLast() }
             case FTS_F:
                 guard let root = roots.last?.path, let info = entry.pointee.fts_statp?.pointee else { continue }
                 let date = Self.date(info)
-                if date > found[root]!.changed, !String(cString: entry.pointee.fts_path).hasSuffix("/.DS_Store") {
-                    found[root]!.changed = date
+                if date > search.found[root]!.changed, !String(cString: entry.pointee.fts_path).hasSuffix("/.DS_Store") {
+                    search.found[root]!.changed = date
                 }
+            case FTS_SL:
+                let path = String(cString: entry.pointee.fts_path)
+                guard let root = roots.last?.path, PathGuard.projectFolders.contains((path as NSString).lastPathComponent.lowercased()),
+                      let target = realpath(path, nil) else { continue }
+                search.links.append((root, String(cString: target)))
+                free(target)
             default:
                 break
             }
@@ -241,10 +294,13 @@ public struct ProjectScanner: Sendable {
     func rechecked(_ finding: Finding, running: Running, now: Date = Date()) -> Finding? {
         let root = String(finding.id.dropFirst(Self.idPrefix.count))
         let outermost = Git.repositories(above: root, home: pathGuard.home).last { $0 != pathGuard.home } ?? root
-        var found: [String: Project] = [:], git = Git()
-        search(outermost, git: &git, into: &found)
+        var search = Search()
+        look(in: outermost, &search)
+        // When someone added a folder inside a repository, only that part was searched the first time.
+        if search.found[root] == nil { look(in: root, &search) }
+        search.finish()
         let limit = Self.limit(now)
-        guard let project = found[root], project.changed <= limit else { return nil }
+        guard let project = search.found[root], project.changed <= limit else { return nil }
         for case .measured(let fresh?) in measure(project, limit: limit, minimumBytes: 0, running: running) {
             // Measuring a big folder takes a moment, so the quick checks are done once more at the end.
             var git = Git()

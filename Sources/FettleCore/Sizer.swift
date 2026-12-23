@@ -75,11 +75,12 @@ public enum Sizer {
 
     private static func isRepository(_ entry: FTSENT) -> Bool {
         let length = Int(entry.fts_namelen), name = entry.fts_path + Int(entry.fts_pathlen) - length
-        if name[0] == UInt8(ascii: "."), length <= 7 { return Git.repositoryNames.contains(String(cString: name)) }
+        if length <= 9, [UInt8(ascii: "."), UInt8(ascii: "_"), UInt8(ascii: "C")].contains(UInt8(bitPattern: name[0])), Git.repositoryNames.contains(String(cString: name)) {
+            return length != 3 || name[0] != UInt8(ascii: "C") || ProjectScanner.exists(String(cString: entry.fts_path) + "/Entries")
+        }
         // A repository without a folder for its files has git's own parts lying open.
         guard length == 7, memcmp(name, "objects", 7) == 0, entry.fts_info == FTS_D else { return false }
-        let parent = String(cString: entry.fts_path).dropLast(length)
-        return ProjectScanner.exists(parent + "HEAD") && ProjectScanner.exists(parent + "refs")
+        return Git.isFolder(String(String(cString: entry.fts_path).dropLast(length + 1)))
     }
 
     /// How much of a clone is its own, and how many untouched copies share the rest. Nil for ordinary files.

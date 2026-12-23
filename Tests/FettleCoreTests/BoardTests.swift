@@ -44,6 +44,8 @@ import Testing
 @MainActor @Suite struct AppModelTests {
     let home: FakeHome
     let model: AppModel
+    let scanners: Scanners
+    let cleaner: Cleaner
 
     init() throws {
         home = try FakeHome()
@@ -54,13 +56,14 @@ import Testing
         try home.file("Library/Application Support/Notes/novel")
         try home.file("Library/Caches/x/a")
         let apps = home.full("AllApps")
-        model = AppModel(
-            scanners: Scanners(caches: Scanner(home: home.url, rules: [rule("x", ["~/Library/Caches/x"])], minimumBytes: 1),
-                               projects: ProjectScanner(home: home.url, kinds: []),
-                               apps: AppScanner(home: home.url, applications: apps, systemApplications: home.full("SystemApps"), systemLibrary: home.full("SystemLibrary"),
-                                                minimumBytes: 1, lastOpened: { _ in nil }, copies: { _ in [] })),
-            cleaner: Cleaner(home: home.url, applications: apps, trashCan: FakeTrash(folder: home.full(".Trash"), returned: home.full(".Trash"), afterTrashing: { _ in }),
-                             historyFile: home.historyFile))
+        scanners = Scanners(
+            caches: Scanner(home: home.url, rules: [rule("x", ["~/Library/Caches/x"])], minimumBytes: 1),
+            projects: ProjectScanner(home: home.url, kinds: []),
+            apps: AppScanner(home: home.url, applications: apps, systemApplications: home.full("SystemApps"), systemLibrary: home.full("SystemLibrary"),
+                             minimumBytes: 1, lastOpened: { _ in nil }, copies: { _ in [] }))
+        cleaner = Cleaner(home: home.url, applications: apps, trashCan: FakeTrash(folder: home.full(".Trash"), returned: home.full(".Trash"), afterTrashing: { _ in }),
+                          historyFile: home.historyFile)
+        model = AppModel(scanners: scanners, cleaner: cleaner)
     }
 
     private func scanApps() async throws -> Finding {
@@ -104,6 +107,35 @@ import Testing
         model.page = .history
         await model.putBack(older)
         #expect(try await scanApps().name == "Notes")
+    }
+
+    @Test func puttingBackShowsACopyThatAppearedMeanwhile() async throws {
+        model.apps.toggle(try await scanApps())
+        try FileManager.default.copyItem(atPath: home.full("AllApps/Notes.app"), toPath: home.full("AllApps/Notes 2.app"))
+        await model.moveToTrash(model.apps)
+        await model.putBack(try #require(model.apps.latest))
+        await model.apps.scanTask?.value
+        #expect(Set(model.apps.findings.map(\.name)) == ["Notes", "Notes 2"])
+    }
+
+    @Test func leftoversDisappearWhenTheAppIsInstalledAgain() async throws {
+        let notes = try await scanApps()
+        try FileManager.default.moveItem(atPath: home.full("AllApps/Notes.app"), toPath: home.full("Notes.app"))
+        let leftovers = scanners.apps.refreshed([notes], running: Running())
+        #expect(leftovers.map(\.name) == ["Notes leftovers"])
+        try FileManager.default.moveItem(atPath: home.full("Notes.app"), toPath: home.full("AllApps/Notes.app"))
+        #expect(scanners.apps.refreshed(leftovers, running: Running()) == [notes])
+    }
+
+    @Test func pressingMoveWithOnlySavedDataLeftSaysWhy() async throws {
+        let notes = try await scanApps()
+        for path in ["AllApps/Notes.app", "Library/Preferences/com.example.fettletest.plist"] { try FileManager.default.removeItem(atPath: home.full(path)) }
+        let rest = try #require(scanners.apps.refreshed([notes], running: Running()).first?.keeping([home.full("Library/Preferences/com.example.fettletest.plist"), home.full("Library/Application Support/Notes")]))
+        let report = await scanners.moveToTrash([rest], using: cleaner) { Running() }
+        #expect(report.cleanup == nil && report.problems.first?.reason.contains("unless you tick its box") == true)
+        #expect(home.exists("Library/Application Support/Notes/novel"))
+        let ticked = await scanners.moveToTrash([rest], withData: [rest.id], using: cleaner) { Running() }
+        #expect(ticked.cleanup?.items.count == 1 && !home.exists("Library/Application Support/Notes"))
     }
 
     @Test func plainCachesStillWork() async throws {

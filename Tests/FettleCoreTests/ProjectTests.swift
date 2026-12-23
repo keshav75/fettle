@@ -169,6 +169,54 @@ import Testing
         #expect(await offered().isEmpty)
     }
 
+    /// The repository can come before or after its files in the search, and its settings can be written in many ways.
+    @Test(arguments: ["Archive/site", "Repos/site"], ["%", "\"%\"", "%  ; mine", "\"%\" # mine"])
+    func aRepositoryInAnotherFolderIsRespected(_ meta: String, _ style: String) async throws {
+        for site in ["Code/site", "Code/[shop]/site"] {
+            for folder in ["Code", meta] { try? FileManager.default.removeItem(atPath: home.full(folder)) }
+            try self.site(site)
+            try self.site("Code/other")
+            try home.file(meta + "/x")
+            try home.git(meta, "init -q", "--work-tree='\(home.full(site))' add -A", "--work-tree='\(home.full(site))' commit -qm x")
+            for text in ["\n[core]\n\tworktree = ", "\n[core] worktree="] {
+                try home.git(meta, "config --local --unset-all core.worktree || true")
+                let config = home.full(meta + "/.git/config"), before = try String(contentsOfFile: config, encoding: .utf8)
+                try home.text(meta + "/.git/config", before + text + style.replacingOccurrences(of: "%", with: home.full(site)) + "\n")
+                try age("Code")
+                try age(meta)
+                #expect(await offered() == ["Code/other/node_modules"], "\(site) \(text)")
+                try home.text(meta + "/.git/config", before)
+            }
+        }
+    }
+
+    @Test(arguments: ["GIT_DIR=.meta GIT_WORK_TREE=. git", "git --git-dir=.meta --work-tree=."])
+    func aRepositoryUnderAnotherNameIsRespected(_ git: String) async throws {
+        try site("Code/site")
+        try home.git("Code/site", "--version; \(git) init -q; \(git) add node_modules package.json; \(git) commit -qm x")
+        try age("Code")
+        #expect(await offered().isEmpty)
+        try home.git("Code/site", "--version; \(git) rm -rq --cached node_modules; \(git) commit -qm y")
+        #expect(await offered().isEmpty) // Used today.
+        try age("Code")
+        #expect(await offered() == ["Code/site/node_modules"])
+    }
+
+    @Test func worktreesOfABareRepositoryCanBeCleaned() async throws {
+        try site("src/app")
+        try home.git("src/app", "init -q", "add package.json", "commit -qm x")
+        try home.file("Code/app/x")
+        try home.git("Code/app", "clone -q --bare ../../src/app .bare", "--git-dir=.bare worktree add -q work")
+        try home.text("Code/app/.git", "gitdir: ./.bare\n")
+        for package in ["a", "b"] { try home.file("Code/app/work/node_modules/\(package)/package.json") }
+        try FileManager.default.removeItem(atPath: home.full("src"))
+        try age("Code")
+        #expect(await offered() == ["Code/app/work/node_modules"])
+        try home.git("Code/app/work", "add -f node_modules/a")
+        try age("Code")
+        #expect(await offered().isEmpty)
+    }
+
     @Test func aSubmoduleThatLostItsRecordsIsLeftAlone() async throws {
         try site("lib")
         try home.git("lib", "init -q", Self.commit)
@@ -249,11 +297,11 @@ import Testing
     private static let strangers: [(String, String, [String], [String])] = [
         ("requirements.txt", "venv", ["pyvenv.cfg", "bin/python", "lib/python3.12/site-packages/a.py", ".gitignore"], ["app.py", "data/survey.csv", ".env", "src/lib/mod.py"]),
         ("uv.lock", ".venv", ["pyvenv.cfg", "bin/python", "share/man/a"], ["notes.md"]),
-        ("Cargo.toml", "target", ["CACHEDIR.TAG", "debug/a", "aarch64-apple-darwin/release/a"], ["src/lib.rs", "Cargo.toml", "my-own-code/a"]),
-        ("pom.xml", "target", ["maven-status/a", "classes/a", "app-1.0.jar"], ["notes.txt", "drafts/a"]),
-        ("build.gradle", "build", ["tmp/a", "libs/app.jar", "outputs/a"], ["release-notes.md", "sign/keys.txt"]),
-        ("ios/Podfile.lock", "ios/Pods", ["Manifest.lock", "Alamofire/a", "Pods.xcodeproj/a"], ["patch.diff"]),
-        ("package.json", "node_modules", ["a/package.json", "@types/node/package.json", ".bin/a", ".package-lock.json", ".pnpm/a/b"], ["mine.js", "mylib/index.js", "@me/lib/index.js"]),
+        ("Cargo.toml", "target", ["CACHEDIR.TAG", "debug/a", "aarch64-apple-darwin/release/a", "s390x-unknown-linux-gnu/release/a", "release-lto/.fingerprint/a", "wheels/a.whl"], ["src/lib.rs", "Cargo.toml", "my-own-code/a"]),
+        ("pom.xml", "target", ["maven-status/a", "classes/a", "app-1.0.jar", "site/a", "dependency/a.jar", "quarkus-app/a"], ["notes.txt", "drafts/a"]),
+        ("build.gradle", "build", ["tmp/compileJava/a", "libs/app.jar", "outputs/a", "resolvedMainClassName", "kspCaches/a"], ["release-notes.md", "sign/keys.txt", "bin/deploy.sh"]),
+        ("ios/Podfile.lock", "ios/Pods", ["Manifest.lock", "Alamofire/a", "Firebase/a", "Pods.xcodeproj/a", "Target Support Files/a", ".project_cache/a", "hermes-engine-artifacts/a"], ["patch.diff", "MyKit/Sources/Work.swift", "notes/todo.md"]),
+        ("package.json", "node_modules", ["a/package.json", "@types/node/package.json", ".bin/a", ".package-lock.json", ".pnpm/a/b", "@types/.node-Xy12/a"], ["mine.js", "mylib/index.js", "@me/lib/index.js", "my-models/package.json", "@types/mine/package.json", "@types/notes.md"]),
     ]
 
     /// Each folder is offered until it has something in it that its tool wouldn't put there.
@@ -262,7 +310,12 @@ import Testing
         for file in own {
             try? FileManager.default.removeItem(atPath: home.full("Code"))
             for name in ["package.json", beside] + made.map({ folder + "/" + $0 }) { try home.file("Code/p/" + name) }
-            try FileManager.default.createSymbolicLink(atPath: home.full("Code/p/link"), withDestinationPath: "/tmp")
+            if folder == "node_modules" {
+                try home.text("Code/p/node_modules/.package-lock.json", #"{"packages": {"node_modules/a": {}, "node_modules/@types/node": {}, "node_modules/a/node_modules/mylib": {}}}"#)
+                try FileManager.default.createSymbolicLink(atPath: home.full("Code/p/node_modules/linked"), withDestinationPath: "/tmp") // Kept elsewhere.
+            } else if folder == "ios/Pods" {
+                try home.text("Code/p/ios/Pods/Manifest.lock", "PODS:\n  - Alamofire (5.0)\n  - \"Firebase/Core (10.0)\":\n    - MyKit (1.0)\n")
+            }
             try age("Code")
             #expect(await offered() == ["Code/p/" + folder])
             try home.file("Code/p/\(folder)/\(file)")
@@ -271,7 +324,7 @@ import Testing
         }
     }
 
-    @Test(arguments: [".git/HEAD", ".hg/store/a", ".jj/repo/a", ".svn/wc.db", "HEAD"])
+    @Test(arguments: [".git/HEAD", ".hg/store/a", ".jj/repo/a", ".svn/wc.db", ".sl/store", ".fslckout", "_FOSSIL_", "_darcs/a", "CVS/Entries", "HEAD"])
     func aRepositoryDeepInsideKeepsAFolderSafe(_ file: String) async throws {
         try home.file("Code/py/requirements.txt")
         try home.file("Code/py/venv/pyvenv.cfg")
@@ -283,12 +336,65 @@ import Testing
         #expect(await offered().isEmpty)
     }
 
-    @Test(arguments: [".hg", ".jj", ".svn"])
+    @Test(arguments: [".hg/a", ".jj/a", ".svn/a", ".sl/a", ".fslckout", "_FOSSIL_", "_darcs/a", "CVS/Entries"])
     func recordsFettleCannotReadMeanNothingIsOffered(_ records: String) async throws {
         try site("Code/p/web")
-        try home.file("Code/p/\(records)/a")
+        try home.file("Code/p/\(records)")
         try age("Code")
         #expect(await offered().isEmpty)
+    }
+
+    @Test func aFolderWithSomeonesCVsIsNotVersionControl() async throws {
+        try site("Code/p")
+        try home.file("Code/p/cvs/mine.pdf")
+        try age("Code")
+        #expect(await offered() == ["Code/p/node_modules"])
+    }
+
+    @Test func aBuildFolderWithoutGradlesTracesIsLeftAlone() async throws {
+        for file in ["build.gradle", "build/libs/vendor.jar", "build/scripts/deploy.sh", "build/docs/handbook.md", "build/tmp/a"] { try home.file("Code/p/" + file) }
+        try age("Code")
+        #expect(await offered().isEmpty)
+    }
+
+    @Test func anUnreadableListOfPackagesProvesNothing() async throws {
+        try site("Code/p")
+        try home.text("Code/p/node_modules/.package-lock.json", "{ broken")
+        try age("Code")
+        #expect(await offered().isEmpty)
+    }
+
+    @Test func editsDeepInASavedToolFolderCount() async throws {
+        for file in ["package.json", "node_modules/a/package.json", "ios/Podfile.lock", "ios/Pods/Lib/Sources/Core/a.swift"] { try home.file("Code/rn/" + file) }
+        try home.text("Code/rn/ios/Pods/Manifest.lock", "PODS:\n  - Lib (1.0)\n")
+        try home.git("Code/rn", "init -q", "add package.json ios", "commit -qm x")
+        try age("Code")
+        let found = await scan().found
+        #expect(found.flatMap(\.parts).map(\.path) == [home.full("Code/rn/node_modules")])
+        try home.file("Code/rn/ios/Pods/Lib/Sources/Core/a.swift", bytes: 10)
+        #expect(await offered().isEmpty)
+        #expect(await move(found).cleanup == nil)
+    }
+
+    @Test func aToolFolderSharedWithACopyInUseIsLeftAlone() async throws {
+        try site("Code/app")
+        try home.git("Code/app", "init -q", "add package.json", "commit -qm x", "worktree add -q ../app-fix -b fix")
+        try FileManager.default.createSymbolicLink(atPath: home.full("Code/app-fix/node_modules"), withDestinationPath: "../app/node_modules")
+        try age("Code")
+        #expect(await offered() == ["Code/app/node_modules"])
+        try home.file("Code/app-fix/today.js")
+        #expect(await offered().isEmpty)
+    }
+
+    @Test func anAddedFolderInsideARepositoryCanBeCleaned() async throws {
+        try home.text("Documents/repo/.gitignore", "node_modules")
+        try site("Documents/repo/packages/a")
+        try home.git("Documents/repo", "init -q", Self.commit)
+        try age("Documents")
+        let scanner = scanner(extra: [home.full("Documents/repo/packages")]), found = await scan(scanner).found
+        #expect(found.count == 1)
+        let report = await move(found, using: scanner)
+        #expect(moved(report) == ["Documents/repo/packages/a/node_modules"] && report.problems.isEmpty)
     }
 
     @Test func aRepositoryWithManyPackagesIsOneItem() async throws {
@@ -407,9 +513,9 @@ import Testing
 
     // MARK: Checking again
 
-    private func move(_ findings: [Finding], _ running: @escaping @Sendable () async -> Running = { Running() }) async -> Report {
+    private func move(_ findings: [Finding], using projects: ProjectScanner? = nil, _ running: @escaping @Sendable () async -> Running = { Running() }) async -> Report {
         let apps = AppScanner(home: home.url, applications: home.full("AllApps"), systemApplications: home.full("SystemApps"), copies: { _ in [] })
-        return await Scanners(caches: Scanner(home: home.url, rules: []), projects: scanner(), apps: apps)
+        return await Scanners(caches: Scanner(home: home.url, rules: []), projects: projects ?? scanner(), apps: apps)
             .moveToTrash(findings, using: home.cleaner(), running: running)
     }
 
@@ -472,6 +578,20 @@ import Testing
         let report = await move(found)
         #expect(moved(report) == ["Code/shop/.next"])
         #expect(report.problems.count == 1 && report.problems[0].reason.hasPrefix("Part of it has changed"))
+    }
+
+    @Test func aProjectInUseGetsOneReasonNotTwo() async throws {
+        for name in ["a", "b"] {
+            try site("Code/" + name)
+            try home.file("Code/\(name)/.next/x")
+        }
+        try age("Code")
+        let found = await scan().found
+        try home.file("Code/b/node_modules/mine.js")
+        try age("Code/b")
+        let busy = Running(workingFolders: [.init(path: home.full("Code/b"), program: "node")])
+        let report = await move(found) { busy }
+        #expect(moved(report).count == 2 && report.problems.map(\.name) == ["b"])
     }
 
     @Test func aProgramStartedDuringTheCheckStopsTheMove() async throws {

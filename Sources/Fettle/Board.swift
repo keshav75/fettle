@@ -33,6 +33,8 @@ final class Board {
     var latest: Cleanup.ID?
     /// The list as it was before that cleanup, so putting things back doesn't need a new scan.
     var before: [Finding] = []
+    /// Apps came or went after that cleanup, so the old list isn't right any more.
+    private(set) var isOutdated = false
     var scanTask: Task<Void, Never>?
 
     init(_ place: Place) { self.place = place }
@@ -98,6 +100,7 @@ final class Board {
         focused = nil
         latest = nil
         before = []
+        isOutdated = false
         measured = 0
         total = 0
         recent = 0
@@ -125,6 +128,7 @@ final class Board {
     /// Takes out what was moved. Every choice is cleared too, so a box ticked last time can't count next time.
     func took(_ moved: Set<String>) {
         before = findings
+        isOutdated = false
         selected = []
         withData = []
         show(before, without: moved)
@@ -141,6 +145,7 @@ final class Board {
     }
 
     func replace(with list: [Finding]) {
+        isOutdated = true
         findings = list
         sort()
         selected.formIntersection(list.filter(\.canBeMoved).map(\.id))

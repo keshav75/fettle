@@ -209,7 +209,9 @@ final class AppModel {
         let items = cleanups.first { $0.id == cleanup }?.items ?? []
         let back = Set(items.filter { $0.state == .putBack }.map(\.originalPath))
         for board in boards {
-            if board.latest == cleanup {
+            if board.latest == cleanup, board.isOutdated {
+                scan(board)
+            } else if board.latest == cleanup {
                 board.gotBack(allExcept: Set(items.map(\.originalPath)).subtracting(back))
                 await updateUse()
             } else if items.contains(where: { ($0.place ?? .cache) == board.place && back.contains($0.originalPath) }) {

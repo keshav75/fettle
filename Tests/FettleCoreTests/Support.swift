@@ -50,6 +50,11 @@ final class FakeHome: Sendable {
 
 extension FakeHome {
     /// Runs real git in a folder of this home, without anyone's own git settings.
+    func text(_ relative: String, _ text: String) throws {
+        try file(relative)
+        try Data(text.utf8).write(to: URL(fileURLWithPath: full(relative)))
+    }
+
     func git(_ folder: String, _ commands: String...) throws {
         for command in commands {
             let process = Process(), output = Pipe()
@@ -74,7 +79,12 @@ extension FakeHome {
         let inside = FileManager.default.enumerator(atPath: root)?.compactMap { ($0 as? String).map { root + "/" + $0 } } ?? []
         for path in inside + [root] {
             var info = stat()
-            guard lstat(path, &info) == 0, info.st_mode & S_IFMT != S_IFLNK else { continue }
+            guard lstat(path, &info) == 0 else { continue }
+            guard info.st_mode & S_IFMT != S_IFLNK else {
+                let time = timeval(tv_sec: Int(date.timeIntervalSince1970), tv_usec: 0)
+                lutimes(path, [time, time])
+                continue
+            }
             chmod(path, info.st_mode | 0o200) // Git makes its own files read-only.
             try FileManager.default.setAttributes([.creationDate: date, .modificationDate: date], ofItemAtPath: path)
         }
@@ -101,7 +111,8 @@ struct ElsewhereTrash: TrashCan {
     let folder: String
     let other: String
     func trash(_ path: String) throws -> String {
-        let target = other + "/" + (path as NSString).lastPathComponent
+        var target = other + "/" + (path as NSString).lastPathComponent
+        if FileManager.default.fileExists(atPath: target) { target += " 2" }
         try FileManager.default.moveItem(atPath: path, toPath: target)
         return target
     }

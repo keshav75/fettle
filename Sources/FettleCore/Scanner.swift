@@ -72,6 +72,9 @@ public struct Finding: Identifiable, Sendable, Hashable {
         return new
     }
 
+    /// Files from an app that has been removed.
+    var isLeftovers: Bool { app.map { app in !needsFinder && !parts.contains { $0.path == app.path } } ?? false }
+
     /// What's left of an app that has been removed.
     func asLeftovers() -> Finding {
         var rest = self

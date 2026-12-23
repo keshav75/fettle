@@ -22,8 +22,10 @@ public struct TrashedItem: Codable, Sendable, Identifiable, Hashable {
     public var trashPath: String
     public let bytes: Int64
     /// Together these identify the exact folder, so another one with the same name is never touched.
-    public let inode: UInt64
-    public let created: Int64?
+    public var inode: UInt64
+    public var created: Int64?
+    /// macOS put it in a Trash other than the usual one, as it can for folders kept in iCloud.
+    public var isElsewhere: Bool?
     /// The copy that was in the way when something was put back. "Put All Back" leaves it alone,
     /// or pressing it twice would swap the two copies.
     public let wasReplaced: Bool?

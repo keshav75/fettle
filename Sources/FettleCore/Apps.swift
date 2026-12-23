@@ -354,14 +354,15 @@ public struct AppScanner: Sendable {
             && !running.apps.contains { folded($0.bundleID) == folded(app.id) }
     }
 
-    /// Brings the list up to date when apps on it have gone. If someone dragged one to the Trash, what it left behind can be
+    /// Brings the list up to date when apps on it have gone or come back. If someone dragged one to the Trash, what it left behind can be
     /// cleared here. If they moved it, or have another copy, that one is listed instead.
     public func refreshed(_ findings: [Finding], running: Running) -> [Finding] {
-        guard findings.contains(where: { $0.app.map { !ProjectScanner.exists($0.path) } == true }) else { return findings }
+        func mayHaveChanged(_ finding: Finding) -> Bool { finding.app.map { finding.isLeftovers || !ProjectScanner.exists($0.path) } ?? false }
+        guard findings.contains(where: mayHaveChanged) else { return findings }
         let all = installed()
         var list: [Finding] = [], updated: [Finding.ID: Finding] = [:]
         for finding in findings {
-            guard let app = finding.app, !ProjectScanner.exists(app.path) else {
+            guard let app = finding.app, mayHaveChanged(finding) else {
                 list.append(finding)
                 continue
             }

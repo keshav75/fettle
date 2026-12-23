@@ -38,7 +38,6 @@
       "note": "There's no lock file, so you may get newer versions than you had."
     },
     "only": [
-      "*/",
       ".*/",
       ".package-lock.json",
       ".modules.yaml",
@@ -47,7 +46,8 @@
       ".yarn-state.yml",
       ".DS_Store"
     ],
-    "eachHas": "package.json"
+    "eachHas": "package.json",
+    "listedIn": ".package-lock.json"
   },
   {
     "id": "next",
@@ -157,7 +157,8 @@
       ".gitignore",
       ".lock",
       "CACHEDIR.TAG",
-      ".DS_Store"
+      ".DS_Store",
+      "pip-selfcheck.json"
     ]
   },
   {
@@ -199,7 +200,8 @@
       ".gitignore",
       ".lock",
       "CACHEDIR.TAG",
-      ".DS_Store"
+      ".DS_Store",
+      "pip-selfcheck.json"
     ]
   },
   {
@@ -241,13 +243,19 @@
       "riscv*-*/",
       "thumbv*-*/",
       "universal-apple-darwin/",
+      "s390x-*/",
+      "powerpc*-*/",
+      "loongarch64-*/",
+      "wheels/",
+      "miri/",
       "CACHEDIR.TAG",
       ".rustc_info.json",
       ".rustdoc_fingerprint.json",
       ".cargo-lock",
       ".future-incompat-report.json",
       ".DS_Store"
-    ]
+    ],
+    "eachHas": ".fingerprint"
   },
   {
     "id": "maven",
@@ -277,6 +285,13 @@
       "failsafe-reports/",
       "antrun/",
       "apidocs/",
+      "site/",
+      "dependency/",
+      "quarkus-app/",
+      "quarkus-artifact.properties",
+      "checkstyle-result.xml",
+      "checkstyle-checker.xml",
+      "checkstyle-cachefile",
       "*.jar",
       "*.war",
       "*.ear",
@@ -297,8 +312,12 @@
     "inside": [
       "intermediates",
       "kotlin",
-      "tmp",
-      "libs"
+      "classes/java",
+      "classes/kotlin",
+      "classes/groovy",
+      "tmp/compileJava",
+      "tmp/compileKotlin",
+      "tmp/jar"
     ],
     "only": [
       "classes/",
@@ -324,6 +343,13 @@
       "extracted-include-protos/",
       "extracted-protos/",
       ".transforms/",
+      "resolvedMainClassName",
+      "kspCaches/",
+      "bootScripts/",
+      "js/",
+      "klib/",
+      "processedResources/",
+      "compose/",
       ".DS_Store"
     ]
   },
@@ -356,10 +382,18 @@
       "Manifest.lock"
     ],
     "only": [
-      "*/",
       "Manifest.lock",
+      "Headers/",
+      "Local Podspecs/",
+      "Target Support Files/",
+      "Pods.xcodeproj/",
+      ".project_cache/",
+      "hermes-engine-artifacts/",
+      "ReactNativeCore-artifacts/",
+      "ReactNativeDependencies-artifacts/",
       ".DS_Store"
-    ]
+    ],
+    "listedIn": "Manifest.lock"
   },
   {
     "id": "swift",

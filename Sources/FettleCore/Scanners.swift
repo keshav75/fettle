@@ -65,11 +65,14 @@ public struct Scanners: Sendable {
             return Report(problems: [Problem(name: finding.name, reason: "It has changed since the scan, so Fettle left it alone. Scan again to see what's there now.")])
         }
         let final = withData ? fresh.withData() : fresh
+        if final.parts.isEmpty {
+            return Report(problems: [Problem(name: finding.name, reason: "All that's left is what the app saved for you, and that stays unless you tick its box.")])
+        }
         // Asked again, because the check can take a while and someone may have opened an app in the meantime.
         let use = use(of: fresh, running: await running())
         var report = await cleaner.moveToTrash([final], use: [finding.id: use], into: id)
         let going = Set(final.parts.map(\.path)), wanted = finding.parts + (withData ? finding.data : [])
-        if report.cleanup != nil, wanted.contains(where: { !going.contains($0.path) && ProjectScanner.exists($0.path) }) {
+        if report.cleanup?.items.contains(where: { $0.findingID == finding.id }) == true, wanted.contains(where: { !going.contains($0.path) && ProjectScanner.exists($0.path) }) {
             report.problems.append(Problem(name: finding.name, reason: "Part of it has changed since the scan, so Fettle left that part alone. Scan again to see what's there now."))
         }
         return report
