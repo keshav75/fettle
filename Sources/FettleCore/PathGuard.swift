@@ -146,7 +146,8 @@ public struct PathGuard: Sendable {
     private static func isAppFile(_ relative: String) -> Bool {
         let parts = relative.split(separator: "/").map(String.init)
         guard parts.count >= 3, parts[0] == "library", appFolders.contains(parts[1]) else { return false }
-        return makers.contains(parts[2]) ? parts.count == 4 : parts.count == 3
+        let isShared = makers.contains(parts[2]) || parts[1] == "preferences" && parts[2] == "byhost"
+        return isShared ? parts.count == 4 : parts.count == 3
     }
 
     private static func checkNames(_ relative: String) throws(Refusal) {

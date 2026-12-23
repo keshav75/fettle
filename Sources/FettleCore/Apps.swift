@@ -15,7 +15,7 @@ public struct InstalledApp: Sendable, Hashable {
     var name: String { ((path as NSString).lastPathComponent as NSString).deletingPathExtension }
     var ids: Set<String> { helpers.union([id]) }
     /// Apps that came with the Mac aren't offered, and neither is Fettle.
-    var isOffered: Bool { !folded(id).hasPrefix("com.apple.") && !folded(id).hasPrefix("io.github.keshav75.fettle") }
+    var isOffered: Bool { !id.isEmpty && !folded(id).hasPrefix("com.apple.") && !folded(id).hasPrefix("io.github.keshav75.fettle") }
 }
 
 /// Finds installed apps and the files each one keeps in your Library.
@@ -50,7 +50,15 @@ public struct AppScanner: Sendable {
     /// Every app in the usual folders, including ones that aren't offered. Those matter for telling whose files are whose.
     func installed() -> [InstalledApp] {
         [pathGuard.applications, pathGuard.home + "/Applications", systemApplications].flatMap { Self.bundles(in: $0, depth: 4) }
-            .compactMap(Self.read)
+            .map { path in
+                // A link stands for the app it leads to.
+                guard ProjectScanner.isLink(path), let real = realpath(path, nil) else { return path }
+                defer { free(real) }
+                return String(cString: real)
+            }
+            .reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+            // An app that can't be read isn't offered, but files with its name may well be its own.
+            .map { Self.read($0) ?? InstalledApp(path: $0, id: "", names: Self.names($0, Self.info($0) ?? [:]), version: nil, isFromAppStore: false, helpers: []) }
     }
 
     private static func bundles(in folder: String, depth: Int) -> [String] {
@@ -83,11 +91,15 @@ public struct AppScanner: Sendable {
                    isPlain(helper), folded(helper).hasPrefix(own + ".") { helpers.insert(helper) }
             }
         }
-        let fileName = ((path as NSString).lastPathComponent as NSString).deletingPathExtension
-        let names = [fileName, info["CFBundleName"] as? String, info["CFBundleDisplayName"] as? String].compactMap { $0 }
-        return InstalledApp(path: path, id: id, names: Set(names.filter { isPlain($0) && $0.count > 2 && !sharedNames.contains(folded($0)) }),
+        return InstalledApp(path: path, id: id, names: names(path, info),
                    version: info["CFBundleShortVersionString"] as? String,
                    isFromAppStore: ProjectScanner.exists(path + "/Contents/_MASReceipt/receipt"), helpers: helpers)
+    }
+
+    private static func names(_ path: String, _ info: [String: Any]) -> Set<String> {
+        let fileName = ((path as NSString).lastPathComponent as NSString).deletingPathExtension
+        let names = [fileName, info["CFBundleName"] as? String, info["CFBundleDisplayName"] as? String].compactMap { $0 }
+        return Set(names.filter { isPlain($0) && $0.count > 2 && !sharedNames.contains(folded($0)) })
     }
 
     /// Safe to use as a single folder name.
@@ -131,6 +143,11 @@ public struct AppScanner: Sendable {
                       ("HTTPStorages/" + id + ".binarycookies", .settings), ("Cookies/" + id + ".binarycookies", .settings),
                       ("Application Support/" + id, .data), ("WebKit/" + id, .data)]
         }
+        // Settings that only apply to this Mac end in its hardware identifier.
+        for name in Self.list(library + "Preferences/ByHost") where ids.contains(where: { id in
+            let file = folded(name), start = folded(id) + "."
+            return file.hasPrefix(start) && file.hasSuffix(".plist") && UUID(uuidString: String(file.dropFirst(start.count).dropLast(6))) != nil
+        }) { paths.append(("Preferences/ByHost/" + name, .settings)) }
         for name in names.sorted() {
             paths += [("Caches/" + name, .cache), ("Logs/" + name, .cache), ("Application Support/" + name, .data)]
         }
@@ -215,8 +232,8 @@ public struct AppScanner: Sendable {
         parts.append(.init(path: app.path, bytes: size.bytes, note: "The app itself."))
 
         // Two copies of one app share their files, so those stay as long as the other copy does.
-        if hasTwin(app, others: others) {
-            left.append(.init(path: app.path, reason: "You have another copy of this app, so its settings and data stay."))
+        if let twin = twin(of: app, others: others) {
+            left.append(.init(path: twin, reason: "This is another copy of the same app, so its settings and data stay."))
         } else {
             guard let files = measuredFiles(of: app, others: others) else { return nil }
             parts += files.parts
@@ -226,18 +243,28 @@ public struct AppScanner: Sendable {
 
         var ifRemoved = app.isFromAppStore ? "You can install it again from the App Store."
             : "To use it again, you'd have to download it from its maker. If you paid for it, make sure you have the licence or your sign-in first."
-        if parts.count > 1 { ifRemoved += " Its settings go too, so it would start fresh and you may have to sign in again." }
+        if parts.contains(where: { $0.note == Self.settingsNote }) { ifRemoved += " Its settings go too, so it would start fresh and you may have to sign in again." }
+        if Self.windowsDrives.contains(where: { ProjectScanner.exists(app.path + "/" + $0) }) {
+            ifRemoved += " **This app keeps your files inside itself**, such as saved games or documents, so they go with it. Copy out anything you want first."
+        }
         if let cask = Self.cask(app) { ifRemoved += " You installed it with Homebrew, which keeps listing it until you run `brew uninstall --cask --force \(cask)`." }
         let finding = Finding(
             id: Self.idPrefix + app.path, place: .app, name: app.name, consequence: .redownloads,
             what: app.version.map { "An app on your Mac, version \($0)." } ?? "An app on your Mac.", ifRemoved: ifRemoved,
             changed: lastOpened(app.path), parts: parts, data: data, left: left, app: app, needsFinder: needsFinder,
-            blockedBy: use(of: app, paths: (parts + data).map(\.path), running: running).blockedBy)
-        return finding.bytes >= minimumBytes ? finding : nil
+            sharedBytes: size.sharedBytes, blockedBy: use(of: app, paths: (parts + data).map(\.path), running: running).blockedBy)
+        // Copies of an app can share their space. Then removing one frees little, but it's still an app someone may want gone.
+        return finding.bytes + finding.sharedBytes >= minimumBytes ? finding : nil
     }
 
-    private func hasTwin(_ app: InstalledApp, others: [InstalledApp]) -> Bool {
-        others.contains { folded($0.id) == folded(app.id) } || copies(app.id).contains { folded($0) != folded(app.path) }
+    private static let settingsNote = "Settings or sign-ins."
+
+    /// Where Windows apps wrapped as Mac apps keep their files.
+    private static let windowsDrives = ["drive_c", "Contents/SharedSupport/prefix/drive_c", "Contents/Resources/drive_c", "Contents/Resources/wineprefix/drive_c"]
+
+    /// Another copy of the same app, wherever it is.
+    private func twin(of app: InstalledApp, others: [InstalledApp]) -> String? {
+        others.first { folded($0.id) == folded(app.id) }?.path ?? copies(app.id).first { folded($0) != folded(app.path) }
     }
 
     private func measuredFiles(of app: InstalledApp, others: [InstalledApp]) -> (parts: [Finding.Part], data: [Finding.Part], left: [Finding.Left])? {
@@ -259,7 +286,7 @@ public struct AppScanner: Sendable {
             switch file.role {
             case .cache: parts.append(.init(path: file.path, bytes: size.bytes, note: "Temporary files or logs."))
             // Some apps keep real content in their settings. Plain settings are tiny.
-            case .settings where size.bytes < 1_000_000: parts.append(.init(path: file.path, bytes: size.bytes, note: "Settings or sign-ins."))
+            case .settings where size.bytes < 1_000_000: parts.append(.init(path: file.path, bytes: size.bytes, note: Self.settingsNote))
             case .settings, .data: data.append(.init(path: file.path, bytes: size.bytes, note: "Things the app saved for you."))
             }
         }
@@ -314,7 +341,7 @@ public struct AppScanner: Sendable {
         guard let app = finding.app else { return nil }
         let all = installed()
         if finding.parts.contains(where: { $0.path == app.path }) {
-            guard let now = Self.read(app.path), now.id == app.id else { return nil }
+            guard let now = Self.read(app.path), now == app else { return nil }
             return measure(now, others: all.filter { $0.path != app.path }, running: running)?.agreeing(with: finding)
         }
         guard isGone(app, installed: all, running: running), let files = measuredFiles(of: app, others: all) else { return nil }
@@ -323,20 +350,31 @@ public struct AppScanner: Sendable {
 
     /// Only true when the app isn't anywhere: moving it to another folder doesn't make its settings leftovers.
     private func isGone(_ app: InstalledApp, installed: [InstalledApp], running: Running) -> Bool {
-        !ProjectScanner.exists(app.path) && !hasTwin(app, others: installed)
+        !ProjectScanner.exists(app.path) && twin(of: app, others: installed) == nil
             && !running.apps.contains { folded($0.bundleID) == folded(app.id) }
     }
 
-    /// Once someone has dragged an app to the Trash in Finder, what it left behind can be cleared here.
-    /// If they only moved it, it's listed at its new place instead.
-    public func refreshed(_ finding: Finding, running: Running) -> Finding? {
-        guard finding.needsFinder, let app = finding.app, !ProjectScanner.exists(app.path) else { return finding }
+    /// Brings the list up to date when apps on it have gone. If someone dragged one to the Trash, what it left behind can be
+    /// cleared here. If they moved it, or have another copy, that one is listed instead.
+    public func refreshed(_ findings: [Finding], running: Running) -> [Finding] {
+        guard findings.contains(where: { $0.app.map { !ProjectScanner.exists($0.path) } == true }) else { return findings }
         let all = installed()
-        if isGone(app, installed: all, running: running) {
-            let rest = finding.asLeftovers()
-            return rest.parts.isEmpty && rest.data.isEmpty ? nil : rest
+        var list: [Finding] = [], updated: [Finding.ID: Finding] = [:]
+        for finding in findings {
+            guard let app = finding.app, !ProjectScanner.exists(app.path) else {
+                list.append(finding)
+                continue
+            }
+            if isGone(app, installed: all, running: running) {
+                let rest = finding.parts.contains { $0.path == app.path } ? finding.asLeftovers() : finding
+                if !rest.parts.isEmpty || !rest.data.isEmpty { list.append(rest) }
+            } else if let other = all.first(where: { folded($0.id) == folded(app.id) }),
+                      let found = measure(other, others: all.filter { $0.path != other.path }, running: running) {
+                updated[found.id] = found
+                list.append(found)
+            }
         }
-        guard let moved = all.first(where: { folded($0.id) == folded(app.id) }) else { return nil }
-        return measure(moved, others: all.filter { $0.path != moved.path }, running: running)
+        var seen: Set<Finding.ID> = []
+        return list.filter { seen.insert($0.id).inserted }.map { updated[$0.id] ?? $0 }
     }
 }

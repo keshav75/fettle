@@ -35,6 +35,8 @@ public struct Report: Sendable {
     public var problems: [Problem] = []
     /// Things that went fine but are worth knowing.
     public var notes: [String] = []
+    /// Nothing more can be moved now, so there's no point in trying the rest.
+    var mustStop = false
 }
 
 /// The only part of Fettle that changes files.
@@ -95,10 +97,12 @@ public actor Cleaner {
 
     // MARK: Move to Trash
 
-    public func moveToTrash(_ findings: [Finding], use: [Finding.ID: Use] = [:]) -> Report {
+    /// Calls with the same `id` add to the same cleanup.
+    public func moveToTrash(_ findings: [Finding], use: [Finding.ID: Use] = [:], into id: Cleanup.ID = UUID()) -> Report {
         var report = Report()
-        if let problem = prepare() { return Report(problems: [problem]) }
-        cleanups.insert(Cleanup(), at: 0)
+        if let problem = prepare() { return Report(problems: [problem], mustStop: true) }
+        if !cleanups.contains(where: { $0.id == id }) { cleanups.insert(Cleanup(id: id), at: 0) }
+        let row = cleanups.firstIndex { $0.id == id }!
 
         moving: for finding in findings {
             let use = use[finding.id] ?? Use()
@@ -114,13 +118,14 @@ public actor Cleaner {
                 do {
                     try pathGuard.check(part.path, in: finding.place)
                     try moveRecorded(part.path, bytes: part.bytes, findingID: finding.id, place: finding.place,
-                                     name: finding.name, in: 0)
+                                     name: finding.name, in: row)
                 } catch let stop as Stop {
                     report.problems.append(Problem(name: finding.name, reason: stop.reason))
+                    report.mustStop = true
                     break moving
                 } catch {
                     let isApp = finding.place == .app && part == finding.parts.first && part.path.hasSuffix(".app")
-                    report.problems.append(Problem(name: finding.name, reason: isApp && !(error is PathGuard.Refusal)
+                    report.problems.append(Problem(name: finding.name, reason: isApp && !(error is PathGuard.Refusal || error is OtherTrash)
                         ? "macOS didn't let Fettle move this app, so its files were left alone too. You can drag it to the Trash in Finder, or allow Fettle in System Settings > Privacy & Security > App Management."
                         : Self.explain(error)))
                     // An app without its settings would be worse than leaving both.
@@ -128,13 +133,17 @@ public actor Cleaner {
                 }
             }
         }
-        if cleanups[0].items.isEmpty {
-            cleanups.removeFirst()
+        if cleanups[row].items.isEmpty {
+            cleanups.remove(at: row)
             try? store.save(cleanups)
         } else {
-            report.cleanup = cleanups[0]
+            report.cleanup = cleanups[row]
         }
         return report
+    }
+
+    private struct OtherTrash: LocalizedError {
+        var errorDescription: String? { "macOS keeps deleted files from this folder in a separate Trash, where Fettle couldn't undo it. It's back where it was." }
     }
 
     /// The history can't be saved any more, so carrying on would mean moves that can't be undone.
@@ -163,6 +172,13 @@ public actor Cleaner {
             if let settled = settle(item) { cleanups[row].items[column] = settled } else { cleanups[row].items.remove(at: column) }
             try? store.save(cleanups)
             throw error
+        }
+        // Some folders, such as ones kept in iCloud, can have a Trash of their own. Fettle can only undo from the usual one.
+        if case .gone = presence(of: cleanups[row].items[column]),
+           (try? FileManager.default.moveItem(atPath: cleanups[row].items[column].trashPath, toPath: path)) != nil {
+            cleanups[row].items.remove(at: column)
+            try? store.save(cleanups)
+            throw OtherTrash()
         }
         do {
             try store.save(cleanups)

@@ -25,11 +25,29 @@
         "run": "bun install"
       },
       {
+        "file": "npm-shrinkwrap.json",
+        "run": "npm install"
+      },
+      {
         "file": "package-lock.json",
         "run": "npm install"
       }
     ],
-    "otherwise": "Run `npm install` in the project folder. There's no lock file, so you may get newer versions than you had."
+    "otherwise": {
+      "run": "npm install",
+      "note": "There's no lock file, so you may get newer versions than you had."
+    },
+    "only": [
+      "*/",
+      ".*/",
+      ".package-lock.json",
+      ".modules.yaml",
+      ".pnpm-*.json",
+      ".yarn-integrity",
+      ".yarn-state.yml",
+      ".DS_Store"
+    ],
+    "eachHas": "package.json"
   },
   {
     "id": "next",
@@ -97,10 +115,15 @@
       "poetry.lock",
       "Pipfile.lock",
       "requirements.txt",
-      "pyproject.toml"
+      "pyproject.toml",
+      "pdm.lock"
     ],
     "what": "The Python packages this project uses. Anything you installed by hand and didn't write down in the project is lost.",
     "restore": [
+      {
+        "file": "pdm.lock",
+        "run": "pdm install"
+      },
       {
         "file": "uv.lock",
         "run": "uv sync"
@@ -118,7 +141,24 @@
         "run": "python3 -m venv .venv && .venv/bin/pip install -r requirements.txt"
       }
     ],
-    "otherwise": "There's no lock file, so make a new environment and install what the project lists. You may get newer versions than you had."
+    "otherwise": {
+      "note": "There's no lock file, so make a new environment and install what the project lists. You may get newer versions than you had."
+    },
+    "only": [
+      "bin/",
+      "include/",
+      "lib/",
+      "lib64",
+      "lib64/",
+      "share/",
+      "man/",
+      "etc/",
+      "pyvenv.cfg",
+      ".gitignore",
+      ".lock",
+      "CACHEDIR.TAG",
+      ".DS_Store"
+    ]
   },
   {
     "id": "python-venv",
@@ -129,16 +169,38 @@
     "consequence": "redownloads",
     "beside": [
       "requirements.txt",
-      "pyproject.toml"
+      "pyproject.toml",
+      "pdm.lock"
     ],
     "what": "The Python packages this project uses. Anything you installed by hand and didn't write down in the project is lost.",
     "restore": [
+      {
+        "file": "pdm.lock",
+        "run": "pdm install"
+      },
       {
         "file": "requirements.txt",
         "run": "python3 -m venv venv && venv/bin/pip install -r requirements.txt"
       }
     ],
-    "otherwise": "There's no list of exact versions, so make a new environment and install what the project lists. You may get newer versions than you had."
+    "otherwise": {
+      "note": "There's no list of exact versions, so make a new environment and install what the project lists. You may get newer versions than you had."
+    },
+    "only": [
+      "bin/",
+      "include/",
+      "lib/",
+      "lib64",
+      "lib64/",
+      "share/",
+      "man/",
+      "etc/",
+      "pyvenv.cfg",
+      ".gitignore",
+      ".lock",
+      "CACHEDIR.TAG",
+      ".DS_Store"
+    ]
   },
   {
     "id": "rust",
@@ -156,6 +218,35 @@
     "inside": [
       "CACHEDIR.TAG",
       ".rustc_info.json"
+    ],
+    "only": [
+      "debug/",
+      "release/",
+      "doc/",
+      "package/",
+      "tmp/",
+      "cargo-timings/",
+      "criterion/",
+      "nextest/",
+      "llvm-cov/",
+      "llvm-cov-target/",
+      "rust-analyzer/",
+      "semver-checks/",
+      "flycheck*/",
+      "x86_64-*/",
+      "aarch64-*/",
+      "arm*-*/",
+      "i686-*/",
+      "wasm32-*/",
+      "riscv*-*/",
+      "thumbv*-*/",
+      "universal-apple-darwin/",
+      "CACHEDIR.TAG",
+      ".rustc_info.json",
+      ".rustdoc_fingerprint.json",
+      ".cargo-lock",
+      ".future-incompat-report.json",
+      ".DS_Store"
     ]
   },
   {
@@ -174,6 +265,24 @@
     "inside": [
       "maven-status",
       "maven-archiver"
+    ],
+    "only": [
+      "classes/",
+      "test-classes/",
+      "generated-sources/",
+      "generated-test-sources/",
+      "maven-archiver/",
+      "maven-status/",
+      "surefire-reports/",
+      "failsafe-reports/",
+      "antrun/",
+      "apidocs/",
+      "*.jar",
+      "*.war",
+      "*.ear",
+      "*.jar.original",
+      "jacoco.exec",
+      ".DS_Store"
     ]
   },
   {
@@ -190,6 +299,32 @@
       "kotlin",
       "tmp",
       "libs"
+    ],
+    "only": [
+      "classes/",
+      "generated/",
+      "intermediates/",
+      "kotlin/",
+      "kotlinToolingMetadata/",
+      "libs/",
+      "outputs/",
+      "reports/",
+      "resources/",
+      "test-results/",
+      "tmp/",
+      "distributions/",
+      "install/",
+      "scripts/",
+      "jacoco/",
+      "docs/",
+      "publications/",
+      "poms/",
+      "cxx/",
+      "snapshot/",
+      "extracted-include-protos/",
+      "extracted-protos/",
+      ".transforms/",
+      ".DS_Store"
     ]
   },
   {
@@ -219,6 +354,11 @@
     ],
     "inside": [
       "Manifest.lock"
+    ],
+    "only": [
+      "*/",
+      "Manifest.lock",
+      ".DS_Store"
     ]
   },
   {
@@ -246,7 +386,13 @@
     "what": "Dart and Flutter's working files for this project.",
     "restore": [
       {
+        "file": "pubspec.yaml",
+        "containing": "sdk: flutter",
         "run": "flutter pub get"
+      },
+      {
+        "file": "pubspec.yaml",
+        "run": "dart pub get"
       }
     ]
   }

@@ -23,7 +23,9 @@ final class Board {
     var measured = 0
     var total = 0
     /// Apps whose own data goes too, because someone ticked the box.
-    var withData: Set<Finding.ID> = []
+    private(set) var withData: Set<Finding.ID> = []
+    /// Nothing can be ticked or unticked while the chosen items are on their way, because it would come too late.
+    var isLocked = false
     /// Projects left out because they changed recently.
     var recent = 0
 
@@ -138,10 +140,18 @@ final class Board {
         if focusedFinding == nil { focused = findings.first?.id }
     }
 
+    func replace(with list: [Finding]) {
+        findings = list
+        sort()
+        selected.formIntersection(list.filter(\.canBeMoved).map(\.id))
+        withData.formIntersection(list.map(\.id))
+        if focusedFinding == nil { focused = findings.first?.id }
+    }
+
     // MARK: Select
 
     func toggle(_ finding: Finding) {
-        guard finding.canBeMoved else { return }
+        guard finding.canBeMoved, !isLocked else { return }
         if selected.remove(finding.id) == nil { selected.insert(finding.id) }
     }
 
@@ -150,7 +160,13 @@ final class Board {
         return !available.isEmpty && available.allSatisfy { selected.contains($0.id) }
     }
 
+    func setData(_ finding: Finding, _ on: Bool) {
+        guard !isLocked else { return }
+        if on { withData.insert(finding.id) } else { withData.remove(finding.id) }
+    }
+
     func setAll(_ group: Group, _ on: Bool) {
+        guard !isLocked else { return }
         let ids = group.findings.filter(\.canBeMoved).map(\.id)
         if on { selected.formUnion(ids) } else { selected.subtract(ids) }
     }

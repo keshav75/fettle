@@ -219,6 +219,16 @@ import Testing
         _ = await first.history() // Keeps the first copy open until here.
     }
 
+    @Test func aTrashFettleCannotUndoFromIsNotUsed() async throws {
+        try home.file("Library/Caches/x/old")
+        try home.file("OtherTrash/a")
+        let cleaner = Cleaner(home: home.url, trashCan: ElsewhereTrash(folder: home.full(".Trash"), other: home.full("OtherTrash")), historyFile: home.historyFile)
+        let report = await cleaner.moveToTrash([finding(home.full("Library/Caches/x"))])
+        #expect(report.cleanup == nil && report.problems.first?.reason.contains("separate Trash") == true)
+        #expect(home.exists("Library/Caches/x/old"))
+        #expect(await cleaner.history().isEmpty)
+    }
+
     @Test func waitsForACopyThatIsJustQuitting() async throws {
         try home.file("support/x")
         let lock = open(home.full("support/lock"), O_CREAT | O_RDWR | O_CLOEXEC, 0o600)

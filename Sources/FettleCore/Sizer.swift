@@ -9,7 +9,7 @@ public struct Measurement: Sendable, Equatable {
     public var unreadable = 0
     /// When any file in here last changed or arrived.
     public var newest = Date.distantPast
-    /// There's a git repository somewhere inside.
+    /// There's a repository somewhere inside, from git or another version control tool.
     public var holdsRepository = false
 }
 
@@ -35,10 +35,7 @@ public enum Sizer {
         while let entry = fts_read(tree) {
             visited += 1
             if visited % 512 == 0, isCancelled() { return nil }
-            let length = Int(entry.pointee.fts_pathlen)
-            if length > 5, entry.pointee.fts_level > 0, memcmp(entry.pointee.fts_path + length - 5, "/.git", 5) == 0 {
-                result.holdsRepository = true
-            }
+            if !result.holdsRepository, entry.pointee.fts_level > 0, isRepository(entry.pointee) { result.holdsRepository = true }
             switch Int32(entry.pointee.fts_info) {
             case FTS_F, FTS_SL, FTS_SLNONE, FTS_DEFAULT:
                 guard let info = entry.pointee.fts_statp?.pointee else { continue }
@@ -74,6 +71,15 @@ public enum Sizer {
             if shared.seen >= shared.copies { result.bytes += shared.bytes } else { result.sharedBytes += shared.bytes }
         }
         return result
+    }
+
+    private static func isRepository(_ entry: FTSENT) -> Bool {
+        let length = Int(entry.fts_namelen), name = entry.fts_path + Int(entry.fts_pathlen) - length
+        if name[0] == UInt8(ascii: "."), length <= 7 { return Git.repositoryNames.contains(String(cString: name)) }
+        // A repository without a folder for its files has git's own parts lying open.
+        guard length == 7, memcmp(name, "objects", 7) == 0, entry.fts_info == FTS_D else { return false }
+        let parent = String(cString: entry.fts_path).dropLast(length)
+        return ProjectScanner.exists(parent + "HEAD") && ProjectScanner.exists(parent + "refs")
     }
 
     /// How much of a clone is its own, and how many untouched copies share the rest. Nil for ordinary files.

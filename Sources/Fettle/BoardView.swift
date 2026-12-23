@@ -54,8 +54,8 @@ private struct Summary: View {
         case .cache:
             let easy = board.findings.filter { $0.consequence == .rebuilds }.reduce(0) { $0 + $1.bytes }
             return easy > 0 ? "\(easy.size) of it rebuilds itself. \(disk)" : disk
-        case .project: return "Your tools can make these files again. Your own code isn't included."
-        case .app: return "Things you made or saved in an app stay unless you say otherwise."
+        case .project: return "Your tools can make these files again. The rest of each project stays as it is."
+        case .app: return "What an app saved for you in your Library stays unless you say otherwise."
         }
     }
 
@@ -155,7 +155,7 @@ private struct Footnote: View {
                 ForEach(model.addedFolders, id: \.self) { folder in
                     HStack {
                         Text("Also searching \((folder as NSString).abbreviatingWithTildeInPath)").lineLimit(1).truncationMode(.middle)
-                        Button("Stop") { model.removeFolder(folder) }.controlSize(.small)
+                        Button("Stop") { model.removeFolder(folder) }.controlSize(.small).disabled(model.isWorking)
                     }
                 }
             }
@@ -172,7 +172,7 @@ private struct GroupHeader: View {
             Toggle("Select all in \(group.title)", isOn: .init(
                 get: { board.isAllSelected(group) }, set: { board.setAll(group, $0) }))
                 .labelsHidden()
-                .disabled(board.isScanning)
+                .disabled(board.isScanning || board.isLocked)
             VStack(alignment: .leading, spacing: 1) {
                 Text(group.title).font(.headline).foregroundStyle(group.color)
                 Text(group.hint).font(.callout).foregroundStyle(.secondary)
@@ -193,7 +193,7 @@ private struct FindingRow: View {
             Toggle(finding.name, isOn: .init(
                 get: { board.selected.contains(finding.id) }, set: { _ in board.toggle(finding) }))
                 .labelsHidden()
-                .disabled(!finding.canBeMoved)
+                .disabled(!finding.canBeMoved || board.isLocked)
             VStack(alignment: .leading, spacing: 1) {
                 Text(finding.name).lineLimit(1).truncationMode(.middle)
                 if let folder = finding.projectFolder {
@@ -242,7 +242,7 @@ private struct ActionBar: View {
                     .monospacedDigit()
                 Spacer()
             }
-            if model.isChecking { Text("Checking everything once more…").foregroundStyle(.secondary) }
+            if board.isLocked { Text("Checking each item once more, then moving it…").foregroundStyle(.secondary) }
             if model.isWorking { ProgressView().controlSize(.small) }
             if model.latestCleanup(board) == nil || !board.selected.isEmpty {
                 Button("Move to Trash") { Task { await model.moveToTrash(board) } }

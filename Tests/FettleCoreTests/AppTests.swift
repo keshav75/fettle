@@ -28,9 +28,17 @@ import Testing
         return found
     }
 
-    private func ready(_ finding: Finding, withData: Bool = false, _ running: Running = Running()) async -> Scanners.Ready {
-        await Scanners(caches: Scanner(home: home.url, rules: []), projects: ProjectScanner(home: home.url, kinds: []), apps: scanner)
-            .ready([finding], withData: withData ? [finding.id] : []) { running }
+    private var scanners: Scanners {
+        Scanners(caches: Scanner(home: home.url, rules: []), projects: ProjectScanner(home: home.url, kinds: []), apps: scanner)
+    }
+
+    /// Moves it, puts it back, and says what went.
+    private func move(_ finding: Finding, withData: Bool = false, _ running: Running = Running()) async -> (went: Set<String>, problems: [Problem]) {
+        let cleaner = cleaner()
+        let report = await scanners.moveToTrash([finding], withData: withData ? [finding.id] : [], using: cleaner) { running }
+        let went = Set(report.cleanup?.items.map { String($0.originalPath.dropFirst(home.path.count + 1)) } ?? [])
+        if let cleanup = report.cleanup { expectNoProblems(await cleaner.putBack(cleanup: cleanup.id)) }
+        return (went, report.problems)
     }
 
     private func job(_ name: String, runs program: String) throws {
@@ -133,6 +141,38 @@ import Testing
         }
     }
 
+    @Test func anAppThatCannotBeReadStillKeepsItsName() async throws {
+        try app("AllApps/Chat.app", id: "com.example.chat")
+        for file in ["Caches/Chat/a", "Application Support/Chat/a"] { try home.file("Library/" + file) }
+        #expect(await scan()["Chat"]?.data.count == 1)
+        try app("AllApps/Other/Chat.app", id: "chat") // Not a proper identifier.
+        #expect(await scan()["Chat"]?.data.isEmpty == true)
+        try FileManager.default.removeItem(atPath: home.full("AllApps/Other"))
+        try home.file("AllApps/Other/Chat.app/Wrapper/a") // Like an iPhone app: no details where Fettle looks.
+        let found = try #require(await scan()["Chat"])
+        #expect(found.parts.count == 1 && found.data.isEmpty)
+        try FileManager.default.removeItem(atPath: home.full("AllApps/Other"))
+        try FileManager.default.createSymbolicLink(atPath: home.full("AllApps/Alias.app"), withDestinationPath: home.full("AllApps/Chat.app"))
+        #expect(await scan()["Chat"]?.data.count == 1) // A link to the same app isn't another app.
+    }
+
+    @Test func settingsForThisMacOnlyGoToo() async throws {
+        try app("AllApps/Notes.app", id: "com.example.notes")
+        let id = "0F9A3C1E-1111-2222-3333-444455556666"
+        for name in ["com.example.notes.\(id)", "com.example.notes.helper.\(id)", "com.example.notes.extra", "com.apple.notes.\(id)"] { try home.file("Library/Preferences/ByHost/\(name).plist") }
+        #expect(await move(try #require(await scan()["Notes"])).went == ["AllApps/Notes.app", "Library/Preferences/ByHost/com.example.notes.\(id).plist"])
+    }
+
+    @Test func theNoteOnlyMentionsWhatHappens() async throws {
+        try app("AllApps/Notes.app", id: "com.example.notes")
+        try home.file("Library/Caches/com.example.notes/a")
+        #expect(await scan()["Notes"]?.ifRemoved.contains("settings") == false)
+        try home.file("Library/Preferences/com.example.notes.plist")
+        #expect(await scan()["Notes"]?.ifRemoved.contains("settings go too") == true)
+        try home.file("AllApps/Notes.app/Contents/SharedSupport/prefix/drive_c/users/me/save.dat")
+        #expect(await scan()["Notes"]?.ifRemoved.contains("keeps your files inside itself") == true)
+    }
+
     @Test func aVariantOfAnAppMayShareItsFolder() async throws {
         try app("AllApps/Firefox.app", id: "org.mozilla.firefox")
         try home.file("Library/Application Support/Firefox/profile")
@@ -159,15 +199,16 @@ import Testing
         #expect(found.parts.count == 1 && short(found.data) == ["Library/Preferences/com.example.notes.plist"])
         // It was shown as data, so it stays data even if it's small by the time it's moved.
         try home.file("Library/Preferences/com.example.notes.plist", bytes: 10)
-        #expect(await ready(found).findings.first?.parts.map(\.path) == [home.full("AllApps/Notes.app")])
-        #expect(await ready(found, withData: true).findings.first?.parts.count == 2)
+        #expect(await move(found).went == ["AllApps/Notes.app"])
+        #expect(await move(found, withData: true).went.count == 2)
     }
 
     @Test func appleAppsAndFettleAreNotListed() async throws {
         try app("AllApps/Safari.app", id: "com.apple.Safari")
         try app("AllApps/Fettle.app", id: "io.github.keshav75.fettle")
         try app("AllApps/Broken.app", id: "../../Documents")
-        try FileManager.default.createSymbolicLink(atPath: home.full("AllApps/Link.app"), withDestinationPath: home.full("AllApps/Safari.app"))
+        try app("Documents/Hidden.app", id: "com.example.hidden")
+        try FileManager.default.createSymbolicLink(atPath: home.full("AllApps/Link.app"), withDestinationPath: home.full("Documents/Hidden.app"))
         #expect(await scan().isEmpty)
     }
 
@@ -205,7 +246,8 @@ import Testing
         let running = Running(openFiles: [.init(path: home.full(file), program: "syncd")])
         let found = try #require(await scan(running: running)["Sync"])
         #expect(found.blockedBy == ["syncd"] && !found.canBeMoved)
-        #expect(await ready(found, running).use[found.id]?.blockedBy == ["syncd"])
+        let result = await move(found, running)
+        #expect(result.went.isEmpty && result.problems.count == 1)
         #expect(await scan(running: Running(openFiles: [.init(path: home.full(file) + "/../../Other", program: "x")]))["Sync"]?.canBeMoved != nil)
     }
 
@@ -215,8 +257,10 @@ import Testing
         try app("AllApps/Notes.app", id: "com.example.notes")
         for file in ["Preferences/com.example.notes.plist", "Application Support/Notes/db"] { try home.file("Library/" + file) }
         let found = try #require(await scan()["Notes"])
-        #expect(await ready(found).findings == [found])
-        #expect(await ready(found, withData: true).findings == [found.withData()])
+        for (withData, count) in [(false, 2), (true, 3)] {
+            let result = await move(found, withData: withData)
+            #expect(result.went.count == count && result.problems.isEmpty)
+        }
     }
 
     @Test func changesAfterTheScanAreRespected() async throws {
@@ -224,11 +268,14 @@ import Testing
         try home.file("Library/Preferences/com.example.notes.plist")
         let found = try #require(await scan()["Notes"])
         try home.file("Library/Caches/com.example.notes/new") // Wasn't on screen, so it isn't moved.
-        #expect(await ready(found).findings == [found])
+        #expect(await move(found).went == ["AllApps/Notes.app", "Library/Preferences/com.example.notes.plist"])
         try app("AllApps/Notes 2.app", id: "com.example.notes") // Now the settings are shared.
-        #expect(await ready(found).findings.first?.parts.map(\.path) == [home.full("AllApps/Notes.app")])
+        let shared = await move(found)
+        #expect(shared.went == ["AllApps/Notes.app"] && shared.problems.count == 1)
+        try app("AllApps/Notes.app", id: "com.example.notes", ["CFBundleShortVersionString": "2.0"]) // Updated.
+        #expect(await move(found).went.isEmpty)
         try app("AllApps/Notes.app", id: "com.other.app")
-        #expect(await ready(found).findings.isEmpty)
+        #expect(await move(found).went.isEmpty)
     }
 
     // MARK: Moving
@@ -273,13 +320,25 @@ import Testing
         try app("AllApps/Notes.app", id: "com.example.notes")
         try home.file("Library/Preferences/com.example.notes.plist")
         let found = locked(try #require(await scan()["Notes"]))
-        #expect(!found.canBeMoved && scanner.refreshed(found, running: Running()) == found)
+        #expect(!found.canBeMoved && scanner.refreshed([found], running: Running()) == [found])
         try FileManager.default.removeItem(atPath: home.full("AllApps/Notes.app"))
-        let rest = try #require(scanner.refreshed(found, running: Running()))
+        let rest = try #require(scanner.refreshed([found], running: Running()).first)
         #expect(rest.canBeMoved && rest.name == "Notes leftovers" && short(rest.parts) == ["Library/Preferences/com.example.notes.plist"])
-        #expect(await ready(rest).findings == [rest])
+        #expect(scanner.refreshed([rest], running: Running()) == [rest])
+        #expect(await move(rest).went == ["Library/Preferences/com.example.notes.plist"])
         try app("AllApps/Notes.app", id: "com.example.notes") // Installed again before they were cleared.
-        #expect(await ready(rest).findings.isEmpty)
+        #expect(await move(rest).went.isEmpty)
+    }
+
+    @Test func removingOneOfTwoCopiesLeavesTheOtherWithItsSettings() async throws {
+        try app("AllApps/Notes.app", id: "com.example.notes")
+        try app("AllApps/Notes 2.app", id: "com.example.notes")
+        try home.file("Library/Preferences/com.example.notes.plist")
+        let found = await scan()
+        #expect(found["Notes"]?.left.map(\.path) == [home.full("AllApps/Notes 2.app")]) // Names the one that stays.
+        try FileManager.default.removeItem(atPath: home.full("AllApps/Notes.app"))
+        let list = scanner.refreshed([found["Notes"]!, found["Notes 2"]!], running: Running())
+        #expect(list.map(\.name) == ["Notes 2"] && list.first?.parts.count == 2)
     }
 
     @Test func anAppThatOnlyMovedKeepsItsSettings() async throws {
@@ -289,11 +348,11 @@ import Testing
         let open = Running(apps: [.init(name: "Notes", bundleID: "com.example.notes")])
         try home.file("AllApps/Work/x")
         try FileManager.default.moveItem(atPath: home.full("AllApps/Notes.app"), toPath: home.full("AllApps/Work/Notes.app"))
-        let moved = try #require(scanner.refreshed(found, running: open))
+        let moved = try #require(scanner.refreshed([found], running: open).first)
         #expect(moved.name == "Notes" && moved.parts.first?.path == home.full("AllApps/Work/Notes.app") && moved.blockedBy == ["Notes"])
         // Moved somewhere Fettle doesn't look, but still open.
         try FileManager.default.moveItem(atPath: home.full("AllApps/Work/Notes.app"), toPath: home.full("Notes.app"))
-        #expect(scanner.refreshed(found, running: open) == nil)
+        #expect(scanner.refreshed([found], running: open).isEmpty)
     }
 
     @Test(arguments: ["Documents/a", "Library", "Library/Preferences", "Library/Application Support/Google", "Library/Application Support/x/y",

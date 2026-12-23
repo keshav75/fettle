@@ -23,8 +23,6 @@ final class AppModel {
     }
 
     var isWorking = false
-    /// Looking at everything once more before it moves, which can take a while for big projects.
-    var isChecking = false
     var cleanups: [Cleanup] = []
     var problems: [Problem] = []
     var notes: [String] = []
@@ -45,18 +43,24 @@ final class AppModel {
     /// so it couldn't be even if this were ignored.
     let isDemo: Bool
 
-    init(isDemo: Bool = false) {
-        self.isDemo = isDemo
+    convenience init(isDemo: Bool = false) {
         let home = isDemo ? FileManager.default.temporaryDirectory.appendingPathComponent("fettle-demo-\(UUID().uuidString)")
             : FileManager.default.homeDirectoryForCurrentUser
         let support = home.appendingPathComponent("Library/Application Support/Fettle")
         let added = isDemo ? [] : UserDefaults.standard.stringArray(forKey: Self.addedFoldersKey) ?? []
-        addedFolders = added
-        scanners = Scanners(caches: FettleCore.Scanner(home: home, rules: (try? RuleCatalog.load()) ?? []),
-                            projects: ProjectScanner(home: home, kinds: (try? ProjectKind.load()) ?? [], extraFolders: added),
-                            apps: AppScanner(home: home))
-        cleaner = Cleaner(home: home, trashCan: SystemTrash(home: home),
-                          historyFile: support.appendingPathComponent("history.json"))
+        self.init(
+            scanners: Scanners(caches: FettleCore.Scanner(home: home, rules: (try? RuleCatalog.load()) ?? []),
+                               projects: ProjectScanner(home: home, kinds: (try? ProjectKind.load()) ?? [], extraFolders: added),
+                               apps: AppScanner(home: home)),
+            cleaner: Cleaner(home: home, trashCan: SystemTrash(home: home), historyFile: support.appendingPathComponent("history.json")),
+            addedFolders: added, isDemo: isDemo)
+    }
+
+    init(scanners: Scanners, cleaner: Cleaner, addedFolders: [String] = [], isDemo: Bool = false) {
+        self.scanners = scanners
+        self.cleaner = cleaner
+        self.addedFolders = addedFolders
+        self.isDemo = isDemo
     }
 
     func latestCleanup(_ board: Board) -> Cleanup? { cleanups.first { $0.id == board.latest && $0.canPutAllBack } }
@@ -101,13 +105,19 @@ final class AppModel {
     private func updateHistory() async {
         guard !isWorking else { return }
         cleanups = await cleaner.history()
-        guard !apps.isScanning, apps.findings.contains(where: \.needsFinder) else { return }
+        await updateApps()
+    }
+
+    /// Notices apps that were removed or moved outside Fettle, and other copies of ones that were moved here.
+    private func updateApps() async {
+        guard !apps.isScanning, !apps.findings.isEmpty else { return }
         let old = apps.findings, scanner = scanners.apps, running = await Running.now()
-        let new = await Task.detached { old.compactMap { scanner.refreshed($0, running: running) } }.value
-        if !isWorking, !apps.isScanning, apps.findings.map(\.id) == old.map(\.id), new != old { apps.findings = new }
+        let new = await Task.detached { scanner.refreshed(old, running: running) }.value
+        if !apps.isScanning, new != old, apps.findings.map(\.id) == old.map(\.id) { apps.replace(with: new) }
     }
 
     func scan(_ board: Board) {
+        guard !board.isLocked else { return }
         board.reset()
         updateDisk()
         board.scanTask = Task {
@@ -140,7 +150,7 @@ final class AppModel {
     // MARK: Folders to search for projects
 
     func addFolder() {
-        guard !stopForDemo() else { return }
+        guard !isWorking, !stopForDemo() else { return }
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
@@ -154,7 +164,10 @@ final class AppModel {
         if !addedFolders.contains(path) { setFolders(addedFolders + [path]) }
     }
 
-    func removeFolder(_ path: String) { setFolders(addedFolders.filter { $0 != path }) }
+    func removeFolder(_ path: String) {
+        guard !isWorking else { return }
+        setFolders(addedFolders.filter { $0 != path })
+    }
 
     private func setFolders(_ folders: [String]) {
         addedFolders = folders
@@ -168,15 +181,17 @@ final class AppModel {
         let chosen = board.chosen
         guard !chosen.isEmpty, !isWorking, !board.isScanning, !stopForDemo() else { return }
         isWorking = true
-        isChecking = true
-        defer { isWorking = false }
-        let ready = await scanners.ready(chosen, withData: board.withData) { await Running.now() }
-        isChecking = false
-        let report = await cleaner.moveToTrash(ready.findings, use: ready.use)
+        board.isLocked = true
+        defer {
+            isWorking = false
+            board.isLocked = false
+        }
+        let report = await scanners.moveToTrash(chosen, withData: board.withData, using: cleaner) { await Running.now() }
         cleanups = await cleaner.history()
         board.latest = report.cleanup?.id
-        problems = ready.problems + report.problems
+        problems = report.problems
         board.took(Set(report.cleanup?.items.map(\.originalPath) ?? []))
+        if board === apps { await updateApps() }
         await updateUse()
         updateDisk()
     }
@@ -193,9 +208,14 @@ final class AppModel {
         }
         let items = cleanups.first { $0.id == cleanup }?.items ?? []
         let back = Set(items.filter { $0.state == .putBack }.map(\.originalPath))
-        for board in boards where board.latest == cleanup {
-            board.gotBack(allExcept: Set(items.map(\.originalPath)).subtracting(back))
-            await updateUse()
+        for board in boards {
+            if board.latest == cleanup {
+                board.gotBack(allExcept: Set(items.map(\.originalPath)).subtracting(back))
+                await updateUse()
+            } else if items.contains(where: { ($0.place ?? .cache) == board.place && back.contains($0.originalPath) }) {
+                // From an older cleanup, so there's no list to go back to. It's scanned again on the next visit.
+                board.hasScanned = false
+            }
         }
     }
 

@@ -96,6 +96,17 @@ struct FakeTrash: TrashCan {
     }
 }
 
+/// Like a folder that macOS gives a Trash of its own.
+struct ElsewhereTrash: TrashCan {
+    let folder: String
+    let other: String
+    func trash(_ path: String) throws -> String {
+        let target = other + "/" + (path as NSString).lastPathComponent
+        try FileManager.default.moveItem(atPath: path, toPath: target)
+        return target
+    }
+}
+
 func rule(_ id: String, _ paths: [String], _ change: (inout Rule) -> Void = { _ in }) -> Rule {
     var rule = Rule(id: id, name: id, paths: paths, consequence: .rebuilds, what: "w", ifRemoved: "r")
     change(&rule)

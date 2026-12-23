@@ -76,8 +76,8 @@ private struct DataChoice: View {
             Passage(title: "Your data in this app", text: "\(finding.dataBytes.size) of things the app saved for you, such as documents, messages or downloads. This may be the only copy, so it stays unless you tick the box.")
             Toggle("Move my data to the Trash too", isOn: .init(
                 get: { board.withData.contains(finding.id) },
-                set: { if $0 { board.withData.insert(finding.id) } else { board.withData.remove(finding.id) } }))
-                .disabled(!finding.canBeMoved)
+                set: { board.setData(finding, $0) }))
+                .disabled(!finding.canBeMoved || board.isLocked)
             ForEach(finding.data, id: \.path) { part in
                 Text((part.path as NSString).abbreviatingWithTildeInPath).font(.callout).foregroundStyle(.secondary)
                     .lineLimit(2).truncationMode(.middle)
