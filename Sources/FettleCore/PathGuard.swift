@@ -1,0 +1,106 @@
+import Foundation
+
+/// The last word on whether Fettle may touch a path.
+///
+/// The allowed places live here in code, not in `rules.json`, so a mistaken rule can never
+/// reach personal files. Anything not explicitly allowed is refused.
+public struct PathGuard: Sendable {
+    public enum Refusal: Error, Equatable, Sendable {
+        case malformed, outsideAllowedPlaces, protected, link, notYours, otherVolume, missing
+    }
+
+    public let home: String
+    private let homeDevice: dev_t
+
+    public init(home: URL) {
+        let resolved = realpath(home.path, nil).map { pointer in
+            defer { free(pointer) }
+            return String(cString: pointer)
+        } ?? home.path
+        self.home = resolved
+        var info = stat()
+        homeDevice = lstat(resolved, &info) == 0 ? info.st_dev : -1
+    }
+
+    // MARK: Allowed places, relative to home
+
+    /// Only things inside these folders, never the folders themselves.
+    private static let inside = [
+        "Library/Caches", "Library/Logs", ".cache", "Library/Developer/Xcode/iOS DeviceSupport",
+    ]
+
+    /// These folders as a whole, or anything inside them.
+    private static let atOrInside = [
+        "Library/Developer/Xcode/DerivedData", "Library/Developer/CoreSimulator/Caches",
+        "Library/pnpm/store", ".npm/_cacache", ".yarn/berry/cache", ".bun/install/cache",
+        ".gradle/caches", ".gradle/wrapper/dists", ".cargo/registry/cache", ".cargo/registry/src",
+        "go/pkg/mod",
+    ]
+
+    /// `Library/Application Support/<app>/<one of these>`: Chromium's own cache folder names.
+    private static let appSupportCaches: Set<String> = [
+        "cache", "code cache", "gpucache", "cacheddata", "cachedextensionvsixs",
+        "dawngraphitecache", "dawnwebgpucache",
+    ]
+
+    // MARK: Never touched, wherever they appear
+
+    private static let protected = ["*.photoslibrary", "com.apple.*"]
+
+    /// Password managers, sign-in codes and crypto wallets. Compared with spaces and punctuation removed,
+    /// so "Proton Pass" and "proton-pass" are both caught. Refusing an unrelated app by accident is fine.
+    private static let secrets = [
+        "keychain", "1password", "agilebits", "bitwarden", "lastpass", "dashlane", "keepass", "protonpass", "enpass",
+        "nordpass", "keeper", "roboform", "strongbox", "authy", "authenticator", "yubi", "gnupg", "secret", "cloudkit",
+        "wallet", "exodus", "ledger", "electrum", "metamask", "trezor", "bitcoin",
+    ]
+    private static let appleExceptions = ["com.apple.dt.*", "com.apple.python"]
+
+    // MARK: Checks
+
+    /// Full check for something that is about to be measured or moved.
+    public func check(_ path: String) throws(Refusal) {
+        try checkPlace(path)
+        var info = stat()
+        guard lstat(path, &info) == 0 else { throw .missing }
+        guard info.st_uid == getuid() else { throw .notYours }
+        guard info.st_dev == homeDevice else { throw .otherVolume }
+    }
+
+    /// Checks the location only, so it also works for a path that doesn't exist right now (undo).
+    public func checkPlace(_ path: String) throws(Refusal) {
+        guard path.hasPrefix("/"), !path.unicodeScalars.contains(where: { $0.value < 32 || $0.value == 127 })
+        else { throw .malformed }
+        let parts = path.dropFirst().split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        guard !parts.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." }) else { throw .malformed }
+        guard path.hasPrefix(home + "/") else { throw .outsideAllowedPlaces }
+
+        let relative = String(path.dropFirst(home.count + 1)).lowercased()
+        guard Self.isAllowed(relative) else { throw .outsideAllowedPlaces }
+
+        for name in relative.split(separator: "/").map(String.init) {
+            if Self.appleExceptions.contains(where: { Glob.matches(name, $0) }) { continue }
+            if Self.protected.contains(where: { Glob.matches(name, $0) }) { throw .protected }
+            let letters = name.filter { $0.isLetter || $0.isNumber }
+            if Self.secrets.contains(where: letters.contains) { throw .protected }
+        }
+
+        var current = home
+        for name in path.dropFirst(home.count + 1).split(separator: "/") {
+            current += "/" + name
+            var info = stat()
+            guard lstat(current, &info) == 0 else { break }
+            if info.st_mode & S_IFMT == S_IFLNK { throw .link }
+        }
+    }
+
+    private static func isAllowed(_ relative: String) -> Bool {
+        if inside.contains(where: { relative.hasPrefix($0.lowercased() + "/") }) { return true }
+        if atOrInside.contains(where: { relative == $0.lowercased() || relative.hasPrefix($0.lowercased() + "/") }) {
+            return true
+        }
+        let parts = relative.split(separator: "/").map(String.init)
+        return parts.count == 4 && parts[0] == "library" && parts[1] == "application support"
+            && appSupportCaches.contains(parts[3])
+    }
+}

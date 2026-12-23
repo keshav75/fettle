@@ -1,0 +1,71 @@
+import Foundation
+@testable import FettleCore
+
+/// A throwaway home folder. Tests never look at or change the real one.
+final class FakeHome: Sendable {
+    let url: URL
+    var path: String { url.path }
+
+    init() throws {
+        let base = URL(fileURLWithPath: String(cString: realpath(NSTemporaryDirectory(), nil)))
+        url = base.appendingPathComponent("fettle-tests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: url.appendingPathComponent(".Trash"), withIntermediateDirectories: true)
+    }
+
+    deinit {
+        chmod(full("support"), 0o755)
+        chmod(full(".Trash"), 0o755)
+        try? FileManager.default.removeItem(at: url)
+    }
+
+    @discardableResult
+    func file(_ relative: String, bytes: Int = 8192) throws -> String {
+        let file = url.appendingPathComponent(relative)
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(repeating: 1, count: bytes).write(to: file)
+        return file.path
+    }
+
+    func full(_ relative: String) -> String { path + "/" + relative }
+    func exists(_ relative: String) -> Bool { FileManager.default.fileExists(atPath: full(relative)) }
+    var trashed: [String] { (try? FileManager.default.contentsOfDirectory(atPath: full(".Trash")).sorted()) ?? [] }
+    var historyFile: URL { url.appendingPathComponent("support/history.json") }
+
+    /// Starting a second one while the first is still in use behaves like opening Fettle twice.
+    func cleaner(afterTrashing: @escaping @Sendable (String) -> Void = { _ in }) -> Cleaner {
+        Cleaner(home: url, trashCan: FakeTrash(folder: full(".Trash"), afterTrashing: afterTrashing), historyFile: historyFile)
+    }
+
+    /// Changes the saved history, as if it had been written by a crash or another version.
+    func editHistory(_ change: (inout [String: Any]) -> Void) throws {
+        var saved = try JSONSerialization.jsonObject(with: Data(contentsOf: historyFile)) as! [[String: Any]]
+        var items = saved[0]["items"] as! [[String: Any]]
+        change(&items[0])
+        saved[0]["items"] = items
+        try JSONSerialization.data(withJSONObject: saved).write(to: historyFile)
+    }
+}
+
+struct FakeTrash: TrashCan {
+    let folder: String
+    var afterTrashing: @Sendable (String) -> Void = { _ in }
+
+    func trash(_ path: String) throws -> String {
+        var target = folder + "/" + (path as NSString).lastPathComponent
+        if FileManager.default.fileExists(atPath: target) { target += " " + UUID().uuidString.prefix(6) }
+        try FileManager.default.moveItem(atPath: path, toPath: target)
+        afterTrashing(path)
+        return target
+    }
+}
+
+func rule(_ id: String, _ paths: [String], _ change: (inout Rule) -> Void = { _ in }) -> Rule {
+    var rule = Rule(id: id, name: id, paths: paths, consequence: .rebuilds, what: "w", ifRemoved: "r")
+    change(&rule)
+    return rule
+}
+
+func finding(_ paths: String..., id: String = "test") -> Finding {
+    Finding(id: id, name: id, consequence: .rebuilds, what: "w", ifRemoved: "r",
+            parts: paths.map { .init(path: $0, bytes: 8192) })
+}

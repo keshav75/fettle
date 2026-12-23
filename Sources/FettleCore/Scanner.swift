@@ -1,0 +1,160 @@
+import Foundation
+
+/// Something Fettle found, with everything a person needs to decide about it.
+public struct Finding: Identifiable, Sendable, Hashable {
+    public struct Part: Sendable, Hashable {
+        public let path: String
+        public let bytes: Int64
+        public init(path: String, bytes: Int64) {
+            self.path = path
+            self.bytes = bytes
+        }
+    }
+
+    public let id: String
+    public let name: String
+    public let consequence: Consequence
+    public let what: String
+    public let ifRemoved: String
+    public private(set) var parts: [Part]
+    public var sharedBytes: Int64
+    public var unreadable: Int
+    /// Open apps or tools that are using this. Empty means it can be moved now.
+    public var blockedBy: [String]
+    public var bytes: Int64 { parts.reduce(0) { $0 + $1.bytes } }
+
+    public init(id: String, name: String, consequence: Consequence, what: String, ifRemoved: String,
+                parts: [Part], sharedBytes: Int64 = 0, unreadable: Int = 0, blockedBy: [String] = []) {
+        self.id = id
+        self.name = name
+        self.consequence = consequence
+        self.what = what
+        self.ifRemoved = ifRemoved
+        self.parts = parts
+        self.sharedBytes = sharedBytes
+        self.unreadable = unreadable
+        self.blockedBy = blockedBy
+    }
+
+    /// What's left after some of it has been moved, or nil if that was all of it.
+    public func without(_ paths: Set<String>) -> Finding? {
+        var rest = self
+        rest.parts.removeAll { paths.contains($0.path) }
+        return rest.parts.isEmpty ? nil : rest
+    }
+}
+
+/// A place worth measuring, before its size is known.
+struct Candidate: Sendable {
+    let id: String
+    let name: String
+    let rule: Rule
+    let folder: String?
+    var paths: [String]
+}
+
+public enum ScanEvent: Sendable {
+    case started(total: Int)
+    /// One more place was measured. The finding is nil when it was too small to list.
+    case measured(Finding?)
+}
+
+public struct Scanner: Sendable {
+    public let rules: [Rule]
+    public let pathGuard: PathGuard
+    public var minimumBytes: Int64
+    let appName: @Sendable (String) -> String
+
+    public init(home: URL, rules: [Rule], minimumBytes: Int64 = 5_000_000,
+                appName: @escaping @Sendable (String) -> String = AppNames.readable) {
+        self.rules = rules
+        self.minimumBytes = minimumBytes
+        self.appName = appName
+        pathGuard = PathGuard(home: home)
+    }
+
+    /// Finds places to measure. Rules run in order and the first one to claim a path keeps it,
+    /// so nothing is ever listed or counted twice.
+    func candidates() -> [Candidate] {
+        var claimed: [String] = []
+        var found: [Candidate] = []
+        for rule in rules {
+            var mine: [Candidate] = []
+            for match in rule.paths.flatMap({ Glob.expand($0, home: pathGuard.home) }) {
+                if let folder = match.wildcard, (rule.exclude ?? []).contains(where: { Glob.matches(folder, $0) }) {
+                    continue
+                }
+                if let sibling = rule.requiresSibling {
+                    let parent = (match.path as NSString).deletingLastPathComponent
+                    guard FileManager.default.fileExists(atPath: parent + "/" + sibling) else { continue }
+                }
+                guard !claimed.contains(where: { Self.overlaps($0, match.path) }) else { continue }
+                guard (try? pathGuard.check(match.path)) != nil else { continue }
+                claimed.append(match.path)
+
+                let folder = rule.perMatch == true ? match.wildcard : nil
+                let id = folder.map { rule.id + "/" + $0 } ?? rule.id
+                if let index = mine.firstIndex(where: { $0.id == id }) {
+                    mine[index].paths.append(match.path)
+                } else {
+                    let name = folder.map { rule.name.replacingOccurrences(of: "{app}", with: appName($0)) } ?? rule.name
+                    mine.append(Candidate(id: id, name: name, rule: rule, folder: folder, paths: [match.path]))
+                }
+            }
+            found += mine
+        }
+        return found
+    }
+
+    static func overlaps(_ a: String, _ b: String) -> Bool {
+        let a = a.lowercased(), b = b.lowercased()
+        return a == b || a.hasPrefix(b + "/") || b.hasPrefix(a + "/")
+    }
+
+    /// Scans in the background and reports each place as soon as it's measured.
+    public func scan(running: Running) -> AsyncStream<ScanEvent> {
+        AsyncStream { continuation in
+            let task = Task.detached(priority: .userInitiated) {
+                var waiting = candidates()[...]
+                continuation.yield(.started(total: waiting.count))
+                await withTaskGroup(of: Finding?.self) { group in
+                    for _ in 0..<4 {
+                        if let next = waiting.popFirst() { group.addTask { measure(next, running: running) } }
+                    }
+                    while let finding = await group.next() {
+                        if Task.isCancelled { break }
+                        continuation.yield(.measured(finding))
+                        if let next = waiting.popFirst() { group.addTask { measure(next, running: running) } }
+                    }
+                }
+                continuation.finish()
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
+    private func measure(_ candidate: Candidate, running: Running) -> Finding? {
+        let use = running.use(of: candidate.rule, folder: candidate.folder, paths: candidate.paths)
+        var parts: [Finding.Part] = []
+        var shared: Int64 = 0
+        var unreadable = 0
+        for path in candidate.paths where use.busyPaths[path] == nil {
+            guard let size = Sizer.measure(path, isCancelled: { Task.isCancelled }) else { return nil }
+            shared += size.sharedBytes
+            unreadable += size.unreadable
+            if size.bytes + size.sharedBytes > 0 { parts.append(.init(path: path, bytes: size.bytes)) }
+        }
+        let finding = Finding(
+            id: candidate.id, name: candidate.name, consequence: candidate.rule.consequence,
+            what: candidate.rule.what, ifRemoved: candidate.rule.ifRemoved, parts: parts,
+            sharedBytes: shared, unreadable: unreadable, blockedBy: use.blockedBy)
+        return finding.bytes >= minimumBytes ? finding : nil
+    }
+
+    /// Checks again what's in use, right before something is moved.
+    public func use(of id: Finding.ID, paths: [String], running: Running) -> Use {
+        let pieces = id.split(separator: "/", maxSplits: 1).map(String.init)
+        guard let rule = rules.first(where: { $0.id == pieces[0] }) else { return Use() }
+        return running.use(of: rule, folder: pieces.count > 1 ? pieces[1] : nil, paths: paths)
+    }
+}

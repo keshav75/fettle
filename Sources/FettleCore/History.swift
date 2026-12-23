@@ -1,0 +1,106 @@
+import Foundation
+
+/// One folder that Fettle moved to the Trash.
+public struct TrashedItem: Codable, Sendable, Identifiable, Hashable {
+    public enum State: String, Codable, Sendable {
+        /// Written down just before moving, so a crash can't leave a move without a record.
+        case moving
+        case inTrash
+        /// Permanent deletion has started. Some of it may be gone, so it can't be put back.
+        case deleting
+        case putBack, deleted
+        /// No longer in the Trash, for example because it was emptied in Finder.
+        case gone
+    }
+
+    public let id: UUID
+    public let findingID: String
+    public let name: String
+    public let originalPath: String
+    public var trashPath: String
+    public let bytes: Int64
+    /// Together these identify the exact folder, so another one with the same name is never touched.
+    public let inode: UInt64
+    public let created: Int64?
+    public var state: State
+
+    public init(id: UUID = UUID(), findingID: String, name: String, originalPath: String, trashPath: String = "",
+                bytes: Int64, inode: UInt64, created: Int64?, state: State) {
+        self.id = id
+        self.findingID = findingID
+        self.name = name
+        self.originalPath = originalPath
+        self.trashPath = trashPath
+        self.bytes = bytes
+        self.inode = inode
+        self.created = created
+        self.state = state
+    }
+}
+
+/// One press of "Move to Trash".
+public struct Cleanup: Codable, Sendable, Identifiable, Hashable {
+    public let id: UUID
+    public let date: Date
+    public var items: [TrashedItem]
+
+    public init(id: UUID = UUID(), date: Date = Date(), items: [TrashedItem] = []) {
+        self.id = id
+        self.date = date
+        self.items = items
+    }
+
+    public var inTrash: [TrashedItem] { items.filter { $0.state == .inTrash } }
+    public var deletable: [TrashedItem] { items.filter { $0.state == .inTrash || $0.state == .deleting } }
+    public var bytesInTrash: Int64 { inTrash.reduce(0) { $0 + $1.bytes } }
+}
+
+/// Saves what was moved and where, so undo works after a restart.
+struct HistoryStore: Sendable {
+    let file: URL
+
+    /// An empty list only when there really is no history. A file that can't be read is an error,
+    /// so it's never mistaken for "no history" and overwritten.
+    func load() throws -> [Cleanup] {
+        let data: Data
+        do {
+            data = try Data(contentsOf: file)
+        } catch CocoaError.fileReadNoSuchFile {
+            return []
+        }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        if let cleanups = try? decoder.decode([Cleanup].self, from: data) { return cleanups }
+        // Keep the damaged file for recovery instead of overwriting it.
+        let copy = file.deletingLastPathComponent().appendingPathComponent("history-damaged-\(UUID().uuidString).json")
+        try FileManager.default.moveItem(at: file, to: copy)
+        return []
+    }
+
+    func save(_ cleanups: [Cleanup]) throws {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try encoder.encode(cleanups).write(to: file, options: .atomic)
+    }
+
+    /// Held for as long as this copy of Fettle runs, so two copies can't overwrite each other's history.
+    final class Lock: Sendable {
+        private let descriptor: Int32
+        fileprivate init(_ descriptor: Int32) { self.descriptor = descriptor }
+        deinit { close(descriptor) }
+    }
+
+    /// Returns nil if another copy holds the lock.
+    func lock() throws -> Lock? {
+        let folder = file.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let descriptor = open(folder.appendingPathComponent("lock").path, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
+        guard descriptor >= 0 else { throw POSIXError(.init(rawValue: errno) ?? .EIO) }
+        guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else {
+            close(descriptor)
+            return nil
+        }
+        return Lock(descriptor)
+    }
+}

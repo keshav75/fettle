@@ -1,0 +1,553 @@
+[
+  {
+    "id": "xcode-derived-data",
+    "name": "Xcode build files",
+    "paths": [
+      "~/Library/Developer/Xcode/DerivedData"
+    ],
+    "consequence": "rebuilds",
+    "what": "Everything Xcode makes while building your apps: compiled code, search indexes and build logs. It grows with every project you open.",
+    "ifRemoved": "Your projects, source code and archives are stored elsewhere and stay. Old test results and build logs are lost. An app you run straight from this folder is gone until you build it again. The next build takes longer, and Swift packages may download again.",
+    "apps": [
+      "com.apple.dt.Xcode"
+    ],
+    "processes": [
+      "xcodebuild"
+    ]
+  },
+  {
+    "id": "simulator-caches",
+    "name": "iPhone Simulator cache",
+    "paths": [
+      "~/Library/Developer/CoreSimulator/Caches"
+    ],
+    "consequence": "rebuilds",
+    "what": "Files the iPhone and iPad simulators prepare so they start faster.",
+    "ifRemoved": "The first simulator you open afterwards starts more slowly. Your simulators and the apps installed on them stay.",
+    "apps": [
+      "com.apple.iphonesimulator",
+      "com.apple.dt.Devices",
+      "com.apple.dt.Xcode"
+    ],
+    "processes": [
+      "launchd_sim"
+    ]
+  },
+  {
+    "id": "xcode-device-support",
+    "name": "Xcode device support files",
+    "paths": [
+      "~/Library/Developer/Xcode/iOS DeviceSupport/*"
+    ],
+    "consequence": "review",
+    "what": "Copied from each iPhone or iPad you've connected, one set per iOS version. Xcode uses them to debug and to make crash reports readable.",
+    "ifRemoved": "Xcode copies them again the next time you connect a device. For iOS versions you no longer have on any device, you won't get them back that way, and old crash reports will be harder to read.",
+    "apps": [
+      "com.apple.dt.Xcode"
+    ]
+  },
+  {
+    "id": "go-build",
+    "name": "Go build cache",
+    "paths": [
+      "~/Library/Caches/go-build"
+    ],
+    "consequence": "rebuilds",
+    "what": "Compiled pieces of Go programs and saved test results, kept so repeat builds are quick.",
+    "ifRemoved": "The next build of each Go project starts from scratch and takes longer. Your code isn't affected.",
+    "processes": [
+      "go"
+    ]
+  },
+  {
+    "id": "chrome",
+    "name": "Google Chrome cache",
+    "paths": [
+      "~/Library/Caches/Google/Chrome"
+    ],
+    "consequence": "rebuilds",
+    "what": "Copies of images, scripts and pages from sites you've visited, kept so they open faster next time.",
+    "ifRemoved": "Sites load a little slower on the first visit. Bookmarks, passwords, history and logins are stored somewhere else and stay.",
+    "apps": [
+      "com.google.Chrome"
+    ]
+  },
+  {
+    "id": "brave",
+    "name": "Brave cache",
+    "paths": [
+      "~/Library/Caches/BraveSoftware/Brave-Browser"
+    ],
+    "consequence": "rebuilds",
+    "what": "Copies of images, scripts and pages from sites you've visited, kept so they open faster next time.",
+    "ifRemoved": "Sites load a little slower on the first visit. Bookmarks, passwords, history and logins are stored somewhere else and stay.",
+    "apps": [
+      "com.brave.Browser"
+    ]
+  },
+  {
+    "id": "edge",
+    "name": "Microsoft Edge cache",
+    "paths": [
+      "~/Library/Caches/Microsoft Edge"
+    ],
+    "consequence": "rebuilds",
+    "what": "Copies of images, scripts and pages from sites you've visited, kept so they open faster next time.",
+    "ifRemoved": "Sites load a little slower on the first visit. Bookmarks, passwords, history and logins are stored somewhere else and stay.",
+    "apps": [
+      "com.microsoft.edgemac"
+    ]
+  },
+  {
+    "id": "firefox",
+    "name": "Firefox cache",
+    "paths": [
+      "~/Library/Caches/Firefox"
+    ],
+    "consequence": "rebuilds",
+    "what": "Copies of images, scripts and pages from sites you've visited, kept so they open faster next time.",
+    "ifRemoved": "Sites load a little slower on the first visit. Bookmarks, passwords, history and logins are stored somewhere else and stay.",
+    "apps": [
+      "org.mozilla.firefox"
+    ]
+  },
+  {
+    "id": "arc",
+    "name": "Arc cache",
+    "paths": [
+      "~/Library/Caches/company.thebrowser.Browser",
+      "~/Library/Caches/Arc"
+    ],
+    "consequence": "rebuilds",
+    "what": "Copies of images, scripts and pages from sites you've visited, kept so they open faster next time.",
+    "ifRemoved": "Sites load a little slower on the first visit. Your spaces, tabs, passwords and history are stored somewhere else and stay.",
+    "apps": [
+      "company.thebrowser.Browser"
+    ]
+  },
+  {
+    "id": "vscode",
+    "name": "Visual Studio Code cache",
+    "paths": [
+      "~/Library/Application Support/Code/Cache",
+      "~/Library/Application Support/Code/CachedData",
+      "~/Library/Application Support/Code/Code Cache",
+      "~/Library/Application Support/Code/GPUCache",
+      "~/Library/Application Support/Code/CachedExtensionVSIXs"
+    ],
+    "consequence": "rebuilds",
+    "what": "Prepared copies of the editor's own code, plus installers for extensions you've already added.",
+    "ifRemoved": "The editor opens more slowly once. Your settings, extensions and unsaved files are stored somewhere else and stay.",
+    "apps": [
+      "com.microsoft.VSCode"
+    ]
+  },
+  {
+    "id": "cursor",
+    "name": "Cursor cache",
+    "paths": [
+      "~/Library/Application Support/Cursor/Cache",
+      "~/Library/Application Support/Cursor/CachedData",
+      "~/Library/Application Support/Cursor/Code Cache",
+      "~/Library/Application Support/Cursor/GPUCache",
+      "~/Library/Application Support/Cursor/CachedExtensionVSIXs"
+    ],
+    "consequence": "rebuilds",
+    "what": "Prepared copies of the editor's own code, plus installers for extensions you've already added.",
+    "ifRemoved": "The editor opens more slowly once. Your settings, extensions, chats and unsaved files are stored somewhere else and stay.",
+    "apps": [
+      "com.todesktop.230313mzl4w4u92"
+    ]
+  },
+  {
+    "id": "app-web-caches",
+    "name": "{app} cache",
+    "paths": [
+      "~/Library/Application Support/*/Cache",
+      "~/Library/Application Support/*/Code Cache",
+      "~/Library/Application Support/*/GPUCache",
+      "~/Library/Application Support/*/CachedData",
+      "~/Library/Application Support/*/CachedExtensionVSIXs",
+      "~/Library/Application Support/*/DawnGraphiteCache",
+      "~/Library/Application Support/*/DawnWebGPUCache"
+    ],
+    "consequence": "rebuilds",
+    "what": "This app is built on web technology, so like a browser it keeps copies of images and code to open faster.",
+    "ifRemoved": "The app opens more slowly once and loads images again. Your account, messages and settings are in other folders and stay.",
+    "perMatch": true,
+    "requiresSibling": "Local Storage"
+  },
+  {
+    "id": "gradle",
+    "name": "Gradle cache",
+    "paths": [
+      "~/.gradle/caches"
+    ],
+    "consequence": "redownloads",
+    "what": "Libraries and build results that Gradle keeps for Android, Java and Kotlin projects. Old versions pile up here for a long time.",
+    "ifRemoved": "Your projects stay as they are. The next build downloads what it needs, so it takes longer and needs internet.",
+    "apps": [
+      "com.google.android.studio*",
+      "com.jetbrains.*"
+    ],
+    "processes": [
+      "java"
+    ]
+  },
+  {
+    "id": "gradle-versions",
+    "name": "Downloaded Gradle versions",
+    "paths": [
+      "~/.gradle/wrapper/dists"
+    ],
+    "consequence": "redownloads",
+    "what": "Complete copies of Gradle itself, one for each version your projects ask for.",
+    "ifRemoved": "Each project downloads the version it needs the next time you build it.",
+    "apps": [
+      "com.google.android.studio*",
+      "com.jetbrains.*"
+    ],
+    "processes": [
+      "java"
+    ]
+  },
+  {
+    "id": "npm",
+    "name": "npm cache",
+    "paths": [
+      "~/.npm/_cacache"
+    ],
+    "consequence": "redownloads",
+    "what": "A copy of every JavaScript package npm has ever downloaded for you, including versions you no longer use.",
+    "ifRemoved": "Installed projects keep working. The next npm install downloads packages again, so it's slower and needs internet."
+  },
+  {
+    "id": "pnpm",
+    "name": "pnpm store",
+    "paths": [
+      "~/Library/pnpm/store",
+      "~/Library/Caches/pnpm"
+    ],
+    "consequence": "redownloads",
+    "what": "The shared shelf pnpm keeps JavaScript packages on. Your projects borrow files from it instead of keeping their own copies.",
+    "ifRemoved": "Installed projects keep working, and new installs download again. You may get back less space than shown, because projects can still be using the same files."
+  },
+  {
+    "id": "yarn",
+    "name": "Yarn cache",
+    "paths": [
+      "~/Library/Caches/Yarn",
+      "~/.yarn/berry/cache"
+    ],
+    "consequence": "redownloads",
+    "what": "JavaScript packages Yarn has downloaded before.",
+    "ifRemoved": "Most projects keep working and download packages at the next install. Projects using Yarn's Plug'n'Play mode need a yarn install before they run again."
+  },
+  {
+    "id": "bun",
+    "name": "Bun cache",
+    "paths": [
+      "~/.bun/install/cache"
+    ],
+    "consequence": "redownloads",
+    "what": "JavaScript packages Bun has downloaded before.",
+    "ifRemoved": "Installed projects keep working. The next bun install downloads packages again.",
+    "processes": [
+      "bun"
+    ]
+  },
+  {
+    "id": "uv",
+    "name": "uv cache",
+    "paths": [
+      "~/.cache/uv"
+    ],
+    "consequence": "redownloads",
+    "what": "Python packages that uv has downloaded or built, including old versions.",
+    "ifRemoved": "Your Python environments keep working, unless you set uv to link packages with symlinks. New environments download packages again.",
+    "processes": [
+      "uv",
+      "uvx"
+    ]
+  },
+  {
+    "id": "pip",
+    "name": "pip cache",
+    "paths": [
+      "~/Library/Caches/pip",
+      "~/.cache/pip"
+    ],
+    "consequence": "redownloads",
+    "what": "Python packages pip has downloaded before.",
+    "ifRemoved": "Everything you've installed keeps working. Future installs download again."
+  },
+  {
+    "id": "poetry",
+    "name": "Poetry downloads",
+    "paths": [
+      "~/Library/Caches/pypoetry/cache",
+      "~/Library/Caches/pypoetry/artifacts"
+    ],
+    "consequence": "redownloads",
+    "what": "Python packages Poetry has downloaded before. Fettle leaves the virtual environments next to them alone, because your projects run from those.",
+    "ifRemoved": "Your environments keep working. Future installs download again."
+  },
+  {
+    "id": "go-modules",
+    "name": "Go modules",
+    "paths": [
+      "~/go/pkg/mod"
+    ],
+    "consequence": "redownloads",
+    "what": "The source code of every library your Go projects have used, in every version.",
+    "ifRemoved": "The next build downloads the versions it needs. If you depend on private modules, make sure you still have access to them.",
+    "processes": [
+      "go"
+    ]
+  },
+  {
+    "id": "cargo",
+    "name": "Rust packages",
+    "paths": [
+      "~/.cargo/registry/cache",
+      "~/.cargo/registry/src"
+    ],
+    "consequence": "redownloads",
+    "what": "Source code for the Rust libraries your projects have used.",
+    "ifRemoved": "Cargo downloads what it needs at the next build. Programs you installed with Cargo stay.",
+    "processes": [
+      "cargo",
+      "rustc"
+    ]
+  },
+  {
+    "id": "homebrew",
+    "name": "Homebrew downloads",
+    "paths": [
+      "~/Library/Caches/Homebrew/downloads"
+    ],
+    "consequence": "redownloads",
+    "what": "Installers Homebrew downloaded and, in most cases, has already used.",
+    "ifRemoved": "Everything you've installed with Homebrew keeps working. Reinstalling something downloads it again.",
+    "processes": [
+      "ruby"
+    ]
+  },
+  {
+    "id": "cocoapods",
+    "name": "CocoaPods cache",
+    "paths": [
+      "~/Library/Caches/CocoaPods"
+    ],
+    "consequence": "redownloads",
+    "what": "Libraries for iPhone and Mac projects that CocoaPods has downloaded before.",
+    "ifRemoved": "Projects you've already set up keep working. The next pod install downloads again.",
+    "processes": [
+      "ruby"
+    ]
+  },
+  {
+    "id": "swift-packages",
+    "name": "Swift package cache",
+    "paths": [
+      "~/Library/Caches/org.swift.swiftpm"
+    ],
+    "consequence": "redownloads",
+    "what": "Copies of the Swift packages your projects depend on.",
+    "ifRemoved": "Packages download again the next time a project needs them.",
+    "apps": [
+      "com.apple.dt.Xcode"
+    ],
+    "processes": [
+      "xcodebuild",
+      "swift-build",
+      "swift-package"
+    ]
+  },
+  {
+    "id": "react-native",
+    "name": "React Native downloads",
+    "paths": [
+      "~/Library/Caches/ReactNative"
+    ],
+    "consequence": "redownloads",
+    "what": "Ready-made parts of React Native that are downloaded when you build an iPhone app.",
+    "ifRemoved": "They download again the next time you set up a project.",
+    "processes": [
+      "xcodebuild",
+      "ruby"
+    ]
+  },
+  {
+    "id": "electron-tools",
+    "name": "Electron and Node build tools",
+    "paths": [
+      "~/Library/Caches/electron",
+      "~/Library/Caches/electron-builder",
+      "~/Library/Caches/node-gyp",
+      "~/.cache/node-gyp"
+    ],
+    "consequence": "redownloads",
+    "what": "Files needed to build desktop apps and native Node packages, one set per version.",
+    "ifRemoved": "They download again the next time a project needs them."
+  },
+  {
+    "id": "playwright",
+    "name": "Playwright browsers",
+    "paths": [
+      "~/Library/Caches/ms-playwright/*",
+      "~/Library/Caches/ms-playwright-go"
+    ],
+    "consequence": "redownloads",
+    "what": "Complete copies of Chromium, Firefox and WebKit that Playwright uses to test websites. Old versions stay after updates.",
+    "ifRemoved": "Playwright tests stop working until you run npx playwright install. Your normal browsers aren't affected.",
+    "exclude": [
+      "mcp-*"
+    ]
+  },
+  {
+    "id": "puppeteer",
+    "name": "Puppeteer browsers",
+    "paths": [
+      "~/.cache/puppeteer"
+    ],
+    "consequence": "redownloads",
+    "what": "Complete copies of Chrome that Puppeteer uses to automate websites. Old versions stay after updates.",
+    "ifRemoved": "Puppeteer scripts stop working until you run npx puppeteer browsers install. Your normal browser isn't affected."
+  },
+  {
+    "id": "app-updates",
+    "name": "Leftover app updates",
+    "paths": [
+      "~/Library/Caches/*.ShipIt",
+      "~/Library/Caches/*-updater"
+    ],
+    "consequence": "redownloads",
+    "what": "Installers your apps downloaded to update themselves and often forgot to clear away.",
+    "ifRemoved": "Your apps keep working. If an update was waiting to be installed, the app downloads it again.",
+    "processes": [
+      "ShipIt"
+    ]
+  },
+  {
+    "id": "spotify",
+    "name": "Spotify cache",
+    "paths": [
+      "~/Library/Caches/com.spotify.client"
+    ],
+    "consequence": "redownloads",
+    "what": "Music and artwork Spotify saved so it doesn't have to stream them again.",
+    "ifRemoved": "Songs stream again when you play them. Your playlists stay. Songs you saved for offline listening may need to download again.",
+    "apps": [
+      "com.spotify.client"
+    ]
+  },
+  {
+    "id": "huggingface",
+    "name": "Hugging Face models",
+    "paths": [
+      "~/.cache/huggingface/hub"
+    ],
+    "consequence": "review",
+    "what": "AI models and datasets that Python tools downloaded. One model can take up many gigabytes.",
+    "ifRemoved": "Tools that use these models download them again, which can take a long time. If a model has since been removed from Hugging Face, you can't get it back."
+  },
+  {
+    "id": "torch",
+    "name": "PyTorch models",
+    "paths": [
+      "~/.cache/torch"
+    ],
+    "consequence": "review",
+    "what": "Ready-trained AI models that PyTorch downloaded.",
+    "ifRemoved": "Tools that use them download them again. If a model is no longer online, you can't get it back. Check first if you saved models of your own here."
+  },
+  {
+    "id": "android-studio",
+    "name": "Android Studio cache",
+    "paths": [
+      "~/Library/Caches/Google/AndroidStudio*"
+    ],
+    "consequence": "review",
+    "what": "Search indexes and prepared files, one folder per version of Android Studio. It also holds Local History, the editor's own record of your recent changes.",
+    "ifRemoved": "Your projects stay, and indexes are rebuilt when you open them. Local History is lost, so check first if you might need to recover an older version of a file.",
+    "apps": [
+      "com.google.android.studio*"
+    ]
+  },
+  {
+    "id": "jetbrains",
+    "name": "JetBrains cache",
+    "paths": [
+      "~/Library/Caches/JetBrains/*"
+    ],
+    "consequence": "review",
+    "what": "Search indexes and prepared files for IntelliJ, PyCharm, WebStorm and other JetBrains editors. It also holds Local History, the editor's own record of your recent changes.",
+    "ifRemoved": "Your projects stay, and indexes are rebuilt when you open them. Local History is lost, and so may be past tasks from the Junie AI assistant. Check first if you might need an older version of a file.",
+    "apps": [
+      "com.jetbrains.*"
+    ]
+  },
+  {
+    "id": "app-logs",
+    "name": "App logs",
+    "paths": [
+      "~/Library/Logs/*"
+    ],
+    "consequence": "review",
+    "what": "Diaries your apps keep about what they were doing. Developers read them when something goes wrong. Logs that an open app is still writing are left out.",
+    "ifRemoved": "The old logs are gone for good, and apps start new ones. If you're reporting a problem to an app's support team, keep these until it's solved.",
+    "exclude": [
+      "com.apple.*",
+      "DiagnosticReports",
+      "CrashReporter"
+    ]
+  },
+  {
+    "id": "other-caches",
+    "name": "{app}",
+    "paths": [
+      "~/Library/Caches/*"
+    ],
+    "consequence": "review",
+    "what": "Fettle doesn't have a note on this one yet. It's in the folder macOS sets aside for caches, which apps are meant to be able to rebuild.",
+    "ifRemoved": "Most apps make what they need again. A few keep things here that they shouldn't, so only remove it if you recognise the app. You can put it back from History until it's deleted from the Trash.",
+    "perMatch": true,
+    "exclude": [
+      "com.apple.*",
+      "pypoetry",
+      "JetBrains",
+      "Google",
+      "BraveSoftware",
+      "CloudKit",
+      "Metadata",
+      "GeoServices",
+      "PassKit",
+      "FamilyCircle",
+      "TemporaryItems",
+      "io.github.keshav75.fettle*",
+      "Homebrew",
+      "deno",
+      "rclone",
+      "org.R-project.R",
+      "ms-playwright*",
+      "GameKit",
+      "Siri*",
+      "familycircled",
+      "askpermissiond",
+      "AMSDataMigratorTool",
+      "Animoji",
+      "ARFileCache",
+      "AudioUnitCache",
+      "EnergyKit",
+      "LSMImageCache",
+      "mbuseragent",
+      "SharedImageCache",
+      "TrickPlay",
+      "icloudmailagent",
+      "ConversationCache",
+      "JetPackCache",
+      "tvapp_bag"
+    ]
+  }
+]
