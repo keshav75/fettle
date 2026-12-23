@@ -6,6 +6,7 @@ let package = Package(
     platforms: [.macOS(.v14)],
     targets: [
         .target(name: "FettleCore", resources: [.embedInCode("Resources/rules.json")]),
+        .executableTarget(name: "Fettle", dependencies: ["FettleCore"]),
         .testTarget(name: "FettleCoreTests", dependencies: ["FettleCore"]),
     ]
 )
