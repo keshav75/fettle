@@ -103,6 +103,8 @@ public struct ProjectScanner: Sendable {
         let root: String
         var changed: Date
         var folders: [Folder] = []
+        /// Other projects that use these folders through a link.
+        var users: Set<String> = []
     }
 
     // MARK: Find
@@ -146,7 +148,9 @@ public struct ProjectScanner: Sendable {
                 let target = link.target + "/", changed = found[link.root]?.changed ?? .distantPast
                 for (root, project) in found where root != link.root {
                     let isShared = project.folders.contains { folder in target.hasPrefix(folder.path + "/") }
-                    if isShared { found[root]?.changed = max(project.changed, changed) }
+                    guard isShared else { continue }
+                    found[root]!.changed = max(found[root]!.changed, changed)
+                    found[root]!.users.insert((link.root as NSString).lastPathComponent)
                 }
             }
             for root in found.keys { found[root]!.folders.removeAll { git.isTrackedFromElsewhere($0.path) } }
@@ -347,6 +351,9 @@ public struct ProjectScanner: Sendable {
             if steps.count > 4 { ifRemoved += " \(steps.count - 4) other folders in it need the same." }
         } else if !warnings.isEmpty {
             ifRemoved = "The project won't run until you get these back."
+        }
+        if !project.users.isEmpty {
+            warnings.append("\(project.users.sorted().formatted()) \(project.users.count == 1 ? "uses" : "use") the same files, so \(project.users.count == 1 ? "it stops" : "they stop") working until then too.")
         }
         ifRemoved = ([ifRemoved] + unique(warnings)).joined(separator: " ")
 

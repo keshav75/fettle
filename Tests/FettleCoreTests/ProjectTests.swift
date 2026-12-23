@@ -381,7 +381,8 @@ import Testing
         try home.git("Code/app", "init -q", "add package.json", "commit -qm x", "worktree add -q ../app-fix -b fix")
         try FileManager.default.createSymbolicLink(atPath: home.full("Code/app-fix/node_modules"), withDestinationPath: "../app/node_modules")
         try age("Code")
-        #expect(await offered() == ["Code/app/node_modules"])
+        let found = await scan().found
+        #expect(found.map(\.name) == ["app"] && found[0].ifRemoved.contains("app-fix uses the same files"))
         try home.file("Code/app-fix/today.js")
         #expect(await offered().isEmpty)
     }

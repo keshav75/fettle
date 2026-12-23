@@ -6,7 +6,7 @@
 - **Apps:** removes an app with its caches and settings, and keeps your data unless you say otherwise
 - Putting something back updates the list straight away, without a new scan
 - Each project and app is searched for again right before it moves, so an old list can't take something that has changed since
-- If macOS uses a separate Trash that Fettle can't undo from, the item goes straight back
+- Undo also works when macOS uses a separate Trash, as it can for folders kept in iCloud
 - Quitting and reopening Fettle quickly no longer says it's open twice
 
 ## 0.1.0-beta.1
