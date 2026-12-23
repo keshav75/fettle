@@ -102,19 +102,24 @@ struct HistoryStore: Sendable {
     final class Lock: Sendable {
         private let descriptor: Int32
         fileprivate init(_ descriptor: Int32) { self.descriptor = descriptor }
-        deinit { close(descriptor) }
+        deinit {
+            // Closing alone isn't enough if another process was given a copy of this file.
+            flock(descriptor, LOCK_UN)
+            close(descriptor)
+        }
     }
 
-    /// Returns nil if another copy holds the lock.
+    /// Returns nil if another copy holds the lock. One that's just quitting gets a second to let go.
     func lock() throws -> Lock? {
         let folder = file.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let descriptor = open(folder.appendingPathComponent("lock").path, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
         guard descriptor >= 0 else { throw POSIXError(.init(rawValue: errno) ?? .EIO) }
-        guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else {
-            close(descriptor)
-            return nil
+        for attempt in 0..<20 {
+            if attempt > 0 { usleep(50_000) }
+            if flock(descriptor, LOCK_EX | LOCK_NB) == 0 { return Lock(descriptor) }
         }
-        return Lock(descriptor)
+        close(descriptor)
+        return nil
     }
 }

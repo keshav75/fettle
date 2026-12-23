@@ -19,7 +19,7 @@ import Testing
         #expect(!home.exists("Library/Caches/x"))
         let restarted = home.cleaner()
         #expect(await restarted.history().count == 1)
-        #expect(await restarted.putBack(cleanup: cleanup.id).problems.isEmpty)
+        expectNoProblems(await restarted.putBack(cleanup: cleanup.id))
         #expect(home.exists("Library/Caches/x/old"))
         #expect(await restarted.history()[0].items[0].state == .putBack)
     }
@@ -28,7 +28,7 @@ import Testing
         // macOS can number disks differently after a restart. Older histories saved that number.
         let cleanup = try await trashX()
         try home.editHistory { $0["device"] = 999 }
-        #expect(await home.cleaner().putBack(cleanup: cleanup.id).problems.isEmpty)
+        expectNoProblems(await home.cleaner().putBack(cleanup: cleanup.id))
         #expect(home.exists("Library/Caches/x/old"))
     }
 
@@ -43,7 +43,7 @@ import Testing
         let items = await cleaner.history()[0].items
         #expect(items.map(\.state) == [.putBack, .inTrash])
         #expect(items[1].wasReplaced == true)
-        #expect(await cleaner.putBack(cleanup: cleanup.id, item: items[1].id).problems.isEmpty)
+        expectNoProblems(await cleaner.putBack(cleanup: cleanup.id, item: items[1].id))
         #expect(home.exists("Library/Caches/x/new"))
     }
 
@@ -66,13 +66,13 @@ import Testing
         let cleaner = home.cleaner(trash: "bin")
         let cleanup = try #require(await cleaner.moveToTrash([finding(home.full("Library/Caches/x"))]).cleanup)
         #expect(await cleaner.history()[0].items[0].state == .inTrash)
-        #expect(await cleaner.putBack(cleanup: cleanup.id).problems.isEmpty)
+        expectNoProblems(await cleaner.putBack(cleanup: cleanup.id))
         #expect(home.exists("Library/Caches/x/old"))
     }
 
     @Test func aPutBackThatWasNotSavedIsStillRecognised() async throws {
         let cleanup = try await trashX()
-        #expect(await home.cleaner().putBack(cleanup: cleanup.id).problems.isEmpty)
+        expectNoProblems(await home.cleaner().putBack(cleanup: cleanup.id))
         try home.editHistory { $0["state"] = "inTrash" }
         #expect(await home.cleaner().history()[0].items[0].state == .putBack)
     }
@@ -85,7 +85,7 @@ import Testing
             #expect(await cleaner.putBack(cleanup: cleanup.id, use: ["test": use]).problems.count == 1)
             #expect(home.exists("Library/Caches/x/new") && !home.exists("Library/Caches/x/old"))
         }
-        #expect(await cleaner.putBack(cleanup: cleanup.id).problems.isEmpty)
+        expectNoProblems(await cleaner.putBack(cleanup: cleanup.id))
     }
 
     @Test func anUnreadableTrashIsNotMistakenForAnEmptyOne() async throws {
@@ -96,7 +96,7 @@ import Testing
         #expect(await cleaner.putBack(cleanup: cleanup.id).problems.count == 1)
         #expect(await cleaner.deleteForGood(cleanup: cleanup.id).problems.count == 1)
         chmod(home.full(".Trash"), 0o755)
-        #expect(await cleaner.putBack(cleanup: cleanup.id).problems.isEmpty)
+        expectNoProblems(await cleaner.putBack(cleanup: cleanup.id))
         #expect(home.exists("Library/Caches/x/old"))
     }
 
@@ -173,7 +173,7 @@ import Testing
         // The crash: moved, but only the intention was saved. Finder may also have changed the name.
         try home.editHistory { $0["state"] = "moving"; $0["trashPath"] = "" }
         if trashName != "x" { try FileManager.default.moveItem(atPath: home.full(".Trash/x"), toPath: home.full(".Trash/\(trashName)")) }
-        #expect(await home.cleaner().putBack(cleanup: cleanup.id).problems.isEmpty)
+        expectNoProblems(await home.cleaner().putBack(cleanup: cleanup.id))
         #expect(home.exists("Library/Caches/x/old"))
     }
 
@@ -186,7 +186,7 @@ import Testing
         chmod(home.full(".Trash"), 0o755)
         let cleaner = home.cleaner()
         #expect(await cleaner.history()[0].items[0].state == .inTrash)
-        #expect(await cleaner.putBack(cleanup: cleanup.id).problems.isEmpty)
+        expectNoProblems(await cleaner.putBack(cleanup: cleanup.id))
         #expect(home.exists("Library/Caches/x/old"))
     }
 
@@ -195,13 +195,13 @@ import Testing
         let cleaner = home.cleaner(afterTrashing: { _ in throw CocoaError(.fileWriteUnknown) })
         let report = await cleaner.moveToTrash([finding(home.full("Library/Caches/x"))])
         #expect(report.problems.count == 1)
-        #expect(await cleaner.putBack(cleanup: try #require(report.cleanup).id).problems.isEmpty)
+        expectNoProblems(await cleaner.putBack(cleanup: try #require(report.cleanup).id))
         #expect(home.exists("Library/Caches/x/old"))
     }
 
     @Test func aCrashRightBeforeMovingLeavesNoTrace() async throws {
         let cleanup = try await trashX()
-        #expect(await home.cleaner().putBack(cleanup: cleanup.id).problems.isEmpty)
+        expectNoProblems(await home.cleaner().putBack(cleanup: cleanup.id))
         try home.editHistory { $0["state"] = "moving"; $0["trashPath"] = "" }
         #expect(await home.cleaner().history().isEmpty)
         #expect(home.exists("Library/Caches/x/old"))
@@ -244,7 +244,7 @@ import Testing
         chmod(home.full("go/pkg/mod/lib"), 0o555)
         let cleaner = home.cleaner()
         let cleanup = try #require(await cleaner.moveToTrash([finding(home.full("go/pkg/mod"))]).cleanup)
-        #expect(await cleaner.deleteForGood(cleanup: cleanup.id).problems.isEmpty)
+        expectNoProblems(await cleaner.deleteForGood(cleanup: cleanup.id))
         #expect(home.trashed == ["mine"])
         #expect(await cleaner.history()[0].items[0].state == .deleted)
     }
@@ -262,7 +262,7 @@ import Testing
         _ = await restarted.putBack(cleanup: cleanup.id)
         #expect(!home.exists("Library/Caches/x"))
         chflags(inTrash, 0)
-        #expect(await restarted.deleteForGood(cleanup: cleanup.id).problems.isEmpty)
+        expectNoProblems(await restarted.deleteForGood(cleanup: cleanup.id))
         #expect(home.trashed.isEmpty)
         #expect(await restarted.history()[0].items[0].state == .deleted)
     }
@@ -297,10 +297,10 @@ struct RealTrashTests {
         let cleaner = Cleaner(home: home, trashCan: SystemTrash(home: home), historyFile: history)
         let first = try #require(await cleaner.moveToTrash([finding(folder.path)]).cleanup)
         #expect(!fm.fileExists(atPath: folder.path))
-        #expect(await cleaner.putBack(cleanup: first.id).problems.isEmpty)
+        expectNoProblems(await cleaner.putBack(cleanup: first.id))
         #expect(fm.fileExists(atPath: folder.appendingPathComponent("dummy").path))
         let second = try #require(await cleaner.moveToTrash([finding(folder.path)]).cleanup)
-        #expect(await cleaner.deleteForGood(cleanup: second.id).problems.isEmpty)
+        expectNoProblems(await cleaner.deleteForGood(cleanup: second.id))
         #expect(!fm.fileExists(atPath: second.items[0].trashPath))
     }
 }

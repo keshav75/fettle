@@ -185,6 +185,8 @@ import Testing
         try home.git("Code/p", "init -q", "-c protocol.file.allow=always submodule add -q '\(home.full("lib"))' build", Self.commit)
         try age("Code")
         #expect(await offered().isEmpty)
+        var git = Git() // Git's own list says so too, even without the repository inside.
+        #expect(git.mayTrack(home.full("Code/p/build"), home: home.path) && !git.mayTrack(home.full("Code/p/target"), home: home.path))
     }
 
     @Test func repositoriesFurtherUpCountToo() async throws {
@@ -192,6 +194,13 @@ import Testing
         try home.git("Documents/repo", "init -q", Self.commit)
         try age("Documents")
         #expect(await offered(scanner(extra: [home.full("Documents/repo/packages")])).isEmpty)
+
+        // Saved by the outer repository before someone started another one inside it.
+        try site("Code/outer/inner")
+        try home.git("Code/outer", "init -q", Self.commit)
+        try home.git("Code/outer/inner", "init -q", "add package.json", "commit -qm x")
+        try age("Code")
+        #expect(await offered().isEmpty)
 
         try site("Code/a")
         try age("Code")

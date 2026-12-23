@@ -1,4 +1,5 @@
 import Foundation
+import Testing
 @testable import FettleCore
 
 /// A throwaway home folder. Tests never look at or change the real one.
@@ -104,4 +105,9 @@ func rule(_ id: String, _ paths: [String], _ change: (inout Rule) -> Void = { _ 
 func finding(_ paths: String..., id: String = "test") -> Finding {
     Finding(id: id, name: id, consequence: .rebuilds, what: "w", ifRemoved: "r",
             parts: paths.map { .init(path: $0, bytes: 8192) })
+}
+
+/// Says what the problem was when there is one.
+func expectNoProblems(_ report: Report, sourceLocation: SourceLocation = #_sourceLocation) {
+    #expect(report.problems.isEmpty, "\(report.problems.map { $0.name + ": " + $0.reason })", sourceLocation: sourceLocation)
 }

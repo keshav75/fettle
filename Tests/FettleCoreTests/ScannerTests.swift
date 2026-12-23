@@ -130,6 +130,10 @@ import Testing
         program.executableURL = URL(fileURLWithPath: folder + "/worker")
         program.arguments = ["30"]
         try FileManager.default.copyItem(atPath: "/bin/sleep", toPath: folder + "/worker")
+        // macOS may stop a copy of one of its own programs, unless the copy has a signature of its own.
+        let signing = try Process.run(URL(fileURLWithPath: "/usr/bin/codesign"), arguments: ["--force", "--sign", "-", folder + "/worker"])
+        signing.waitUntilExit()
+        try #require(signing.terminationStatus == 0)
         try program.run()
         defer { program.terminate() }
         let running = await Running.now()
