@@ -31,7 +31,7 @@ Most cleaners show you a list of folder names and a big button, and you have to 
 - **It tells you the downside.** If your tests will stop working until you run a command, the note says so and gives you the command.
 - **It can put things back.** Items go to the Trash first. Fettle can return them to where they were, even after a restart.
 - **It's honest about space.** Moving something to the Trash doesn't free any space, so Fettle doesn't say it did.
-- **It's small and private.** The app is under 2 MB. It has no account, no tracking and no network code, and it doesn't ask for Full Disk Access.
+- **It's small and private.** The app is about 2 MB. It has no account, no tracking and no network code, and it doesn't ask for Full Disk Access.
 
 ## What it clears
 
