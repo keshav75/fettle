@@ -93,7 +93,7 @@ enum Demo {
             let id = "com.example." + app.name.lowercased().replacingOccurrences(of: " ", with: "-"), library = NSHomeDirectory() + "/Library/"
             board.add(Finding(
                 id: "app/" + app.name, place: .app, name: app.name, consequence: .redownloads, what: "An app on your Mac, version 4.2.",
-                ifRemoved: "To use it again, you'd have to download it from its maker. If you paid for it, make sure you have the licence or your sign-in first. Its settings go too, so it would start fresh.",
+                ifRemoved: "To use it again, you'd have to download it from its maker. If you paid for it, make sure you have the licence or your sign-in first. Its settings go too, so it would start fresh and you may have to sign in again.",
                 changed: app.days.map { Date(timeIntervalSinceNow: -$0 * 86_400) },
                 parts: [.init(path: "/Applications/\(app.name).app", bytes: app.app * 1_000_000, note: "The app itself."),
                         .init(path: library + "Caches/" + id, bytes: app.extra * 1_000_000, note: "Temporary files or logs.")],

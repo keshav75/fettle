@@ -138,7 +138,9 @@ import Testing
         try home.file("Library/Application Support/Firefox/profile")
         #expect(await scan()["Firefox"]?.data.count == 1)
         try app("AllApps/Firefox Developer Edition.app", id: "org.mozilla.firefoxdeveloperedition")
-        #expect(await scan().values.allSatisfy { $0.data.isEmpty })
+        let found = await scan()
+        #expect(found.values.allSatisfy { $0.data.isEmpty })
+        #expect(found["Firefox"]?.left.map(\.path) == [home.full("Library/Application Support/Firefox")]) // And it says so.
     }
 
     /// The disk treats these as the same name, so the lists of protected and shared folders have to as well.

@@ -119,12 +119,8 @@ public struct AppScanner: Sendable {
     func files(of app: InstalledApp, others: [InstalledApp]) -> [(path: String, role: Role)] {
         let library = pathGuard.home + "/Library/"
         let takenIDs = Set(others.flatMap(\.ids).map(folded))
-        let otherNames = others.flatMap(\.names).map(folded)
         let ids = app.ids.filter { !takenIDs.contains(folded($0)) }
-        // "Firefox Developer Edition" may well keep its files under "Firefox", so that name is shared too.
-        let names = app.names.map { (name: $0, folded: folded($0)) }.filter { mine in
-            !otherNames.contains { $0 == mine.folded || $0.hasPrefix(mine.folded + " ") }
-        }.map(\.name)
+        let names = app.names.subtracting(sharedNames(app, others: others))
         let known = Self.known[folded(app.id)]
 
         var paths: [(String, Role)] = []
@@ -143,6 +139,15 @@ public struct AppScanner: Sendable {
 
         var seen: Set<String> = []
         return paths.map { (library + $0.0, $0.1) }.filter { ProjectScanner.exists($0.0) && seen.insert(folded($0.0)).inserted }
+    }
+
+    /// Names that another app could be using as well. "Firefox Developer Edition" may well keep its files under "Firefox".
+    private func sharedNames(_ app: InstalledApp, others: [InstalledApp]) -> Set<String> {
+        let taken = others.flatMap(\.names).map(folded)
+        return app.names.filter { name in
+            let mine = folded(name)
+            return taken.contains { $0 == mine || $0.hasPrefix(mine + " ") }
+        }
     }
 
     /// Background jobs that run something inside the app. Only one named after the app is the app's own.
@@ -236,8 +241,12 @@ public struct AppScanner: Sendable {
     }
 
     private func measuredFiles(of app: InstalledApp, others: [InstalledApp]) -> (parts: [Finding.Part], data: [Finding.Part], left: [Finding.Left])? {
-        var parts: [Finding.Part] = [], data: [Finding.Part] = [], left: [Finding.Left] = []
-        for file in files(of: app, others: others) {
+        var parts: [Finding.Part] = [], data: [Finding.Part] = []
+        let known = files(of: app, others: others)
+        var left = sharedNames(app, others: others).sorted().map { pathGuard.home + "/Library/Application Support/" + $0 }
+            .filter { path in ProjectScanner.exists(path) && !known.contains { folded($0.path) == folded(path) } }
+            .map { Finding.Left(path: $0, reason: "You have another app with a similar name that may use this too, so it stays.") }
+        for file in known {
             do {
                 try pathGuard.check(file.path, in: .app)
             } catch .protected {

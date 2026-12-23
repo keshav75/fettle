@@ -219,6 +219,18 @@ import Testing
         _ = await first.history() // Keeps the first copy open until here.
     }
 
+    @Test func waitsForACopyThatIsJustQuitting() async throws {
+        try home.file("support/x")
+        let lock = open(home.full("support/lock"), O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
+        #expect(flock(lock, LOCK_EX | LOCK_NB) == 0)
+        Thread.detachNewThread {
+            usleep(200_000)
+            flock(lock, LOCK_UN)
+            close(lock)
+        }
+        #expect(await home.cleaner().check() == nil)
+    }
+
     @Test func aDamagedHistoryIsKeptAsideAndAnUnreadableOneIsNotReplaced() async throws {
         let cleanup = try await trashX()
         chmod(home.historyFile.path, 0)

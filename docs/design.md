@@ -36,19 +36,26 @@ AI, malware scanning, system monitoring, scheduled cleaning or auto-update.
 7. **Permanent delete** only touches items Fettle itself put in the Trash, matched by inode and creation time, after a confirmation. Once it starts, the item can only be finished, not put back.
 
 ### Projects
-- A project is a git repository, or the outermost folder with a project file such as `package.json`.
-- Its age is the newest change to any file in it, to git's own records, or to the folders tools fill. Anything in the last 30 days means it's in use.
-- A folder is offered only if its name is on the list in `PathGuard`, a file next to it proves what made it, and git's index has no files in it. Fettle reads the index itself, because running git in someone's repository can run other programs.
+- A project is a git repository, or the outermost folder with a project file such as `package.json`. Repositories inside a repository count as used together.
+- Its age is the newest change to any file in it, including files deep inside the folders on offer, or to git's own records. Anything in the last 30 days means it's in use.
+- A folder is offered only if its name is on the list in `PathGuard`, a file next to it proves what made it, and no repository it could belong to has files in it. Common names such as `build` and `target` also need proof inside.
+- A folder with a repository anywhere inside is left alone, because that's someone's own work. The exception is Swift's `.build`, where the tool downloads repositories itself.
+- Fettle reads git's index itself, because running git in someone's repository can run other programs. If any part of it can't be understood, the folder is left alone.
 - Nothing is preselected.
 
 ### Apps
-- Files are matched by the app's exact identifier, the identifiers of helpers inside it that start with its own, or its exact name. A name or identifier shared with another installed app is never used.
-- Application Support and WebKit data is treated as the person's own. It stays unless they tick a box.
+- Files are matched by the app's exact identifier, the identifiers of helpers inside it that start with its own, or its exact name. Names are compared the way the disk does. A name or identifier that another installed app may use is never matched, including Apple's apps and variants such as "Firefox Developer Edition".
+- Application Support, WebKit data and settings files over 1 MB are treated as the person's own. They stay unless someone ticks a box, and the box is cleared after every cleanup.
+- An app counts as removed only if no copy of it is installed or open anywhere macOS knows about.
 - If macOS doesn't let the app itself be moved, its files stay too.
-- Left alone, and listed as such: private containers, which macOS locks; parts that need an administrator; and anything that looks like passwords or keys.
+- Left alone, and listed as such: private containers, which macOS locks and which can hold documents; folders another app may share; background jobs that aren't named after the app; parts that need an administrator; and anything that looks like passwords or keys.
+
+### Right before a move
+Projects and apps are found again from scratch, with all the checks above. Only what both scans agree on goes, and something either scan called personal data is treated that way. What's open is looked up after that, because the second search can take a while.
 
 ### Known limits
 - Changing nothing isn't the same as not using. A project that's only run, never edited, looks old.
+- Settings under 1 MB go with the app, even if an app keeps something more valuable in them. They can be put back like everything else.
 - Files an app keeps under an unrelated name, such as `~/.ollama`, aren't found.
 - macOS can keep an app's settings in memory for a while, so settings that are put back may need a restart to take effect.
 - Sizes come from the scan. A folder that grows between the scan and the move is recorded at its older size.

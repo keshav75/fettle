@@ -70,7 +70,7 @@ Fettle follows a fixed set of rules. It doesn't use AI, and it doesn't guess.
 
 - **Short list of allowed places.** The app can only touch [certain folders](Sources/FettleCore/PathGuard.swift). The list is in the code, separate from the cleanup rules, so a mistake in a rule can't reach your documents or photos.
 - **Proof, not guesses.** A project folder is only offered if there's proof a tool made it, such as `package.json` next to `node_modules`. An app's files are matched by its exact name or identifier, never by something similar.
-- **Checked twice.** Each item is checked during the scan and again just before it's moved. Links to other places are refused.
+- **Checked twice.** Each item is checked during the scan and again just before it's moved. A project or app that has changed in between stays where it is. Links to other places are refused.
 - **Things in use are left alone.** If Chrome is running, its cache can't be selected. The same goes for any folder where a program has a file open.
 - **Undo is recorded first.** If Fettle can't save the record it needs for undo, it doesn't move anything.
 - **Deleting for good is separate.** It asks first, and only covers what Fettle itself put in the Trash.
@@ -89,7 +89,7 @@ Either removing it could lose something, which the note explains, or nobody has 
 Open **History** and click **Put Back**. This works until the item is deleted from the Trash.
 
 **Why isn't my project listed?**
-Something in it changed in the last 30 days, or it's in Desktop, Documents or Downloads. macOS guards those three, so Fettle only looks there if you click **Search Another Folder**.
+Something in it, or in a repository it belongs to, changed in the last 30 days. Or its folders are saved in git, or Fettle couldn't read git's records and left it alone. Projects in Desktop, Documents and Downloads aren't listed until you click **Search Another Folder**, because macOS guards those three.
 
 **Why does an app say "Use Finder"?**
 An administrator has to remove it, and Fettle never asks for your password. Drag it to the Trash in Finder, then come back to Fettle to clear what it left behind.
