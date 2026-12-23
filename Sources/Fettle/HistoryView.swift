@@ -37,7 +37,9 @@ private struct CleanupHeader: View {
             if !cleanup.deletable.isEmpty {
                 if !cleanup.inTrash.isEmpty {
                     Text("\(cleanup.bytesInTrash.size) in the Trash").monospacedDigit().foregroundStyle(.secondary)
-                    Button("Put All Back") { Task { await model.putBack(cleanup.id) } }
+                    if cleanup.canPutAllBack {
+                        Button("Put All Back") { Task { await model.putBack(cleanup.id) } }
+                    }
                 }
                 Button("Delete for Good…") { confirmsDelete = true }
                     .confirmationDialog("Delete \(cleanup.deletable.reduce(0) { $0 + $1.bytes }.size) for good?", isPresented: $confirmsDelete) {
@@ -60,7 +62,7 @@ private struct ItemRow: View {
     var body: some View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
-                Text(item.name)
+                Text(item.wasReplaced == true ? "\(item.name), the copy that was replaced" : item.name)
                 Text((item.originalPath as NSString).abbreviatingWithTildeInPath)
                     .font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
             }
@@ -70,7 +72,7 @@ private struct ItemRow: View {
                 switch item.state {
                 case .inTrash: Button("Put Back") { Task { await model.putBack(cleanup, item: item.id) } }
                 case .deleting: Button("Finish Deleting") { Task { await model.deleteForGood(cleanup, item: item.id) } }
-                case .moving: Text("Moving")
+                case .moving: Text("Look in the Trash")
                 case .putBack: Text("Put back")
                 case .deleted: Text("Deleted")
                 case .gone: Text("No longer in the Trash")

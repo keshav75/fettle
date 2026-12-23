@@ -32,8 +32,9 @@ final class FakeHome: Sendable {
     var historyFile: URL { url.appendingPathComponent("support/history.json") }
 
     /// Starting a second one while the first is still in use behaves like opening Fettle twice.
-    func cleaner(afterTrashing: @escaping @Sendable (String) -> Void = { _ in }) -> Cleaner {
-        Cleaner(home: url, trashCan: FakeTrash(folder: full(".Trash"), afterTrashing: afterTrashing), historyFile: historyFile)
+    func cleaner(trash: String = ".Trash", afterTrashing: @escaping @Sendable (String) throws -> Void = { _ in }) -> Cleaner {
+        Cleaner(home: url, trashCan: FakeTrash(folder: full(".Trash"), returned: full(trash), afterTrashing: afterTrashing),
+                historyFile: historyFile)
     }
 
     /// Changes the saved history, as if it had been written by a crash or another version.
@@ -48,14 +49,16 @@ final class FakeHome: Sendable {
 
 struct FakeTrash: TrashCan {
     let folder: String
-    var afterTrashing: @Sendable (String) -> Void = { _ in }
+    /// The same folder, possibly spelled another way.
+    let returned: String
+    let afterTrashing: @Sendable (String) throws -> Void
 
     func trash(_ path: String) throws -> String {
         var target = folder + "/" + (path as NSString).lastPathComponent
         if FileManager.default.fileExists(atPath: target) { target += " " + UUID().uuidString.prefix(6) }
         try FileManager.default.moveItem(atPath: path, toPath: target)
-        afterTrashing(path)
-        return target
+        try afterTrashing(path)
+        return returned + "/" + (target as NSString).lastPathComponent
     }
 }
 

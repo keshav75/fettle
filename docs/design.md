@@ -36,6 +36,7 @@ AI, malware scanning, system monitoring, app uninstalling, scheduled cleaning, a
 7. **Permanent delete** only touches items Fettle itself put in the Trash, matched by inode and creation time, after a confirmation. Once it starts, the item can only be finished, not put back.
 
 ### Known limits
+- Sizes come from the scan. A folder that grows between the scan and the move is recorded at its older size.
 - A command line tool that is working but has no file open at that moment isn't noticed. The worst case is a failed install that has to be run again.
 - Emptying the Trash in Finder is noticed the next time Fettle comes to the front.
 - There's a tiny gap between the last check and the move. Using it would take another program already running under your account.

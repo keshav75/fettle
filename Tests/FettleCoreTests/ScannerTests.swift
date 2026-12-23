@@ -102,6 +102,40 @@ import Testing
         #expect(outside.bytes == 0 && outside.sharedBytes == 409_600)
     }
 
+    @Test func spaceSharedWithAnEditedCopyIsNotPromised() throws {
+        let original = try home.file("Library/Caches/store/a", bytes: 409_600)
+        #expect(clonefile(original, home.full("project-copy"), 0) == 0)
+        let copy = try FileHandle(forUpdating: URL(fileURLWithPath: home.full("project-copy")))
+        try copy.write(contentsOf: Data(repeating: 2, count: 4096))
+        try copy.synchronize()
+        try copy.close()
+        let size = try #require(Sizer.measure(home.full("Library/Caches/store")))
+        #expect(size.bytes < 100_000 && size.bytes + size.sharedBytes == 409_600)
+    }
+
+    @Test func aHardLinkThatIsAlsoClonedElsewhereIsNotPromised() throws {
+        let original = try home.file("Library/Caches/store/a", bytes: 409_600)
+        #expect(link(original, home.full("Library/Caches/store/b")) == 0)
+        #expect(Sizer.measure(home.full("Library/Caches/store"))?.bytes == 409_600)
+        #expect(clonefile(original, home.full("project-copy"), 0) == 0)
+        let size = try #require(Sizer.measure(home.full("Library/Caches/store")))
+        #expect(size.bytes == 0 && size.sharedBytes == 409_600)
+    }
+
+    @Test @MainActor func seesProgramsRunningFromInsideACache() async throws {
+        let folder = NSHomeDirectory() + "/Library/Caches/fettle-selftest-\(UUID().uuidString)"
+        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: folder) }
+        let program = Process()
+        program.executableURL = URL(fileURLWithPath: folder + "/worker")
+        program.arguments = ["30"]
+        try FileManager.default.copyItem(atPath: "/bin/sleep", toPath: folder + "/worker")
+        try program.run()
+        defer { program.terminate() }
+        let running = await Running.now()
+        #expect(running.use(of: rule("a", [folder]), folder: nil, paths: [folder]).blockedBy == ["worker"])
+    }
+
     @Test func hardLinksAreOnlyCountedWhenRemovingFreesThem() throws {
         try home.file("Library/Caches/store/inside", bytes: 40_960)
         let shared = try home.file("Library/Caches/store/shared", bytes: 81_920)

@@ -53,19 +53,27 @@ public actor Cleaner {
         store = HistoryStore(file: historyFile)
     }
 
+    /// A reason Fettle can't change anything right now, or nil if all is well.
+    public func check() -> Problem? { prepare() }
+
     /// Newest first. Also notices items that have left the Trash since last time.
     public func history() -> [Cleanup] {
-        guard prepare() == nil else { return (try? store.load()) ?? [] }
+        guard prepare() == nil else { return (try? store.read()) ?? [] }
+        finishInterruptedMoves()
         let before = cleanups
         for (row, cleanup) in cleanups.enumerated() {
             for (column, item) in cleanup.items.enumerated() where item.state == .inTrash || item.state == .deleting {
-                if case .gone = presence(of: item) {
-                    cleanups[row].items[column].state = item.state == .deleting ? .deleted : .gone
-                }
+                if case .gone = presence(of: item) { cleanups[row].items[column].state = Self.stateOnceGone(item) }
             }
         }
         if cleanups != before { try? store.save(cleanups) }
         return cleanups
+    }
+
+    /// What must have happened to an item that has left the Trash.
+    private static func stateOnceGone(_ item: TrashedItem) -> TrashedItem.State {
+        if item.state == .deleting { return .deleted }
+        return item.matches(try? Identity(item.originalPath)) ? .putBack : .gone
     }
 
     /// Takes the lock and loads the history the first time it's needed. Returns a reason not to go on.
@@ -127,10 +135,11 @@ public actor Cleaner {
     private struct Stop: Error { let reason: String }
 
     /// Writes down the move, makes it, then writes down where it went.
-    private func moveRecorded(_ path: String, bytes: Int64, findingID: String, name: String, in row: Int) throws {
+    private func moveRecorded(_ path: String, bytes: Int64, findingID: String, name: String,
+                              wasReplaced: Bool? = nil, in row: Int) throws {
         let identity = try Identity(path)
-        let item = TrashedItem(findingID: findingID, name: name, originalPath: path, bytes: bytes,
-                               inode: identity.inode, created: identity.created, state: .moving)
+        let item = TrashedItem(findingID: findingID, name: name, originalPath: path, bytes: bytes, inode: identity.inode,
+                               created: identity.created, wasReplaced: wasReplaced, state: .moving)
         cleanups[row].items.append(item)
         let column = cleanups[row].items.count - 1
         do {
@@ -140,21 +149,20 @@ public actor Cleaner {
             throw Stop(reason: "Fettle stopped because it couldn't save its undo history. \(error.localizedDescription)")
         }
 
-        let trashPath: String
         do {
-            trashPath = try trashCan.trash(path)
+            cleanups[row].items[column].trashPath = try trashCan.trash(path)
+            cleanups[row].items[column].state = .inTrash
         } catch {
-            cleanups[row].items.remove(at: column)
+            // An error doesn't always mean nothing happened, so look before forgetting about it.
+            if let settled = settle(item) { cleanups[row].items[column] = settled } else { cleanups[row].items.remove(at: column) }
             try? store.save(cleanups)
             throw error
         }
-        cleanups[row].items[column].trashPath = trashPath
-        cleanups[row].items[column].state = .inTrash
         do {
             try store.save(cleanups)
         } catch {
             // Undo this move now, because it might not be possible later.
-            if (try? FileManager.default.moveItem(atPath: trashPath, toPath: path)) != nil {
+            if (try? FileManager.default.moveItem(atPath: cleanups[row].items[column].trashPath, toPath: path)) != nil {
                 cleanups[row].items.remove(at: column)
             }
             throw Stop(reason: "Fettle stopped because it couldn't save its undo history. \(error.localizedDescription)")
@@ -163,35 +171,44 @@ public actor Cleaner {
 
     /// Sorts out moves that were cut short by a crash or a power cut.
     private func finishInterruptedMoves() {
-        var changed = false
+        let before = cleanups
         for row in cleanups.indices {
-            cleanups[row].items = cleanups[row].items.compactMap { item in
-                guard item.state == .moving else { return item }
-                changed = true
-                if item.matches(try? Identity(item.originalPath)) { return nil } // It never moved.
-                var item = item
-                let likely = trashCan.folder + "/" + (item.originalPath as NSString).lastPathComponent
-                let path = item.matches(try? Identity(likely)) ? likely : Identity.path(of: item.inode, near: pathGuard.home)
-                item.trashPath = path ?? ""
-                item.state = .inTrash
-                if case .gone = presence(of: item) { item.state = .gone }
-                return item
-            }
+            cleanups[row].items = cleanups[row].items.compactMap { $0.state == .moving ? settle($0) : $0 }
         }
         cleanups.removeAll { $0.items.isEmpty }
-        if changed { try? store.save(cleanups) }
+        if cleanups != before { try? store.save(cleanups) }
+    }
+
+    /// Finds out where an item with an unfinished move is. Nil means it never moved.
+    /// If macOS won't say, the item stays as it is, to be tried again later.
+    private func settle(_ item: TrashedItem) -> TrashedItem? {
+        if item.matches(try? Identity(item.originalPath)) { return nil }
+        var item = item
+        let likely = trashCan.folder + "/" + (item.originalPath as NSString).lastPathComponent
+        do {
+            item.trashPath = item.matches(try? Identity(likely)) ? likely
+                : try Identity.path(of: item.inode, near: pathGuard.home) ?? ""
+        } catch {
+            return item
+        }
+        switch presence(of: item) {
+        case .there: item.state = .inTrash
+        case .gone: item.state = .gone
+        case .unknown: break
+        }
+        return item
     }
 
     // MARK: Put back
 
     public func putBack(cleanup id: Cleanup.ID, item only: TrashedItem.ID? = nil,
                         use: [Finding.ID: Use] = [:]) -> Report {
-        change(id, only, where: { $0 == .inTrash }) { row, column, report in
+        change(id, only, where: { $0.state == .inTrash && (only != nil || $0.wasReplaced != true) }) { row, column, report in
             let item = cleanups[row].items[column]
             switch presence(of: item) {
             case .gone:
-                cleanups[row].items[column].state = .gone
-                return "It's no longer in the Trash, so it can't be put back."
+                cleanups[row].items[column].state = Self.stateOnceGone(item)
+                return "It's no longer in the Trash, so there's nothing to put back."
             case .unknown(let error): return Self.explain(error)
             case .there: break
             }
@@ -200,7 +217,7 @@ public actor Cleaner {
                 let parent = (item.originalPath as NSString).deletingLastPathComponent
                 try FileManager.default.createDirectory(atPath: parent, withIntermediateDirectories: true)
 
-                // The app may have started a new cache since. The one being put back wins, and the newer
+                // The app may have started a new cache since. The one being put back wins, and the other
                 // one is moved to the Trash like anything else, so it can be put back too.
                 if (try? Identity(item.originalPath)) != nil {
                     let use = use[item.findingID] ?? Use()
@@ -209,8 +226,8 @@ public actor Cleaner {
                     try pathGuard.check(item.originalPath)
                     let bytes = Sizer.measure(item.originalPath)?.bytes ?? 0
                     try moveRecorded(item.originalPath, bytes: bytes, findingID: item.findingID,
-                                     name: item.name + " (newer copy)", in: row)
-                    report.notes.append("\(item.name): a newer copy had been made since. It's in the Trash and listed in History.")
+                                     name: item.name, wasReplaced: true, in: row)
+                    report.notes.append("\(item.name): another copy was in its place. That one is now in the Trash and listed in History.")
                 }
                 try FileManager.default.moveItem(atPath: item.trashPath, toPath: item.originalPath)
                 cleanups[row].items[column].state = .putBack
@@ -227,11 +244,11 @@ public actor Cleaner {
 
     /// Permanently deletes items Fettle moved to the Trash. Nothing else in the Trash is touched.
     public func deleteForGood(cleanup id: Cleanup.ID, item only: TrashedItem.ID? = nil) -> Report {
-        change(id, only, where: { $0 == .inTrash || $0 == .deleting }) { row, column, _ in
+        change(id, only, where: { $0.state == .inTrash || $0.state == .deleting }) { row, column, _ in
             let item = cleanups[row].items[column]
             switch presence(of: item) {
             case .gone:
-                cleanups[row].items[column].state = item.state == .deleting ? .deleted : .gone
+                cleanups[row].items[column].state = Self.stateOnceGone(item)
                 return nil
             case .unknown(let error): return Self.explain(error)
             case .there: break
@@ -254,21 +271,21 @@ public actor Cleaner {
                 cleanups[row].items[column].state = .deleted
                 return nil
             } catch {
-                return "Only part of it was deleted, so it can't be put back. You can finish deleting it in History. \(error.localizedDescription)"
+                return "It couldn't be fully deleted. Some of it may already be gone, so it can't be put back. You can finish deleting it in History. \(error.localizedDescription)"
             }
         }
     }
 
     // MARK: Helpers
 
-    private func change(_ id: Cleanup.ID, _ only: TrashedItem.ID?, where applies: (TrashedItem.State) -> Bool,
+    private func change(_ id: Cleanup.ID, _ only: TrashedItem.ID?, where applies: (TrashedItem) -> Bool,
                         _ action: (_ row: Int, _ column: Int, _ report: inout Report) -> String?) -> Report {
         var report = Report()
         if let problem = prepare() { return Report(problems: [problem]) }
         guard let row = cleanups.firstIndex(where: { $0.id == id }) else { return report }
         for column in cleanups[row].items.indices {
             let item = cleanups[row].items[column]
-            guard applies(item.state), only == nil || item.id == only else { continue }
+            guard applies(item), only == nil || item.id == only else { continue }
             if let reason = action(row, column, &report) { report.problems.append(Problem(name: item.name, reason: reason)) }
             do {
                 try store.save(cleanups)
@@ -287,15 +304,22 @@ public actor Cleaner {
     /// there" counts as gone. If macOS won't say, the item stays in the history so it can be tried again.
     private func presence(of item: TrashedItem) -> Presence {
         let path = item.trashPath as NSString
-        guard path.deletingLastPathComponent == trashCan.folder, !["", ".", ".."].contains(path.lastPathComponent)
-        else { return .gone }
+        guard path.isAbsolutePath, !["", "/", ".", ".."].contains(path.lastPathComponent) else { return .gone }
         do {
+            // Compares the folders themselves, because one folder can be spelled in more than one way.
+            guard try Self.folder(path.deletingLastPathComponent) == Self.folder(trashCan.folder) else { return .gone }
             return item.matches(try Identity(item.trashPath)) ? .there : .gone
         } catch let error as POSIXError where error.code == .ENOENT {
             return .gone
         } catch {
             return .unknown(error)
         }
+    }
+
+    private static func folder(_ path: String) throws -> [UInt64] {
+        var info = stat()
+        guard stat(path, &info) == 0 else { throw POSIXError(.init(rawValue: errno) ?? .EIO) }
+        return [UInt64(UInt32(bitPattern: info.st_dev)), UInt64(info.st_ino)]
     }
 
     private static func makeFoldersWritable(_ path: String) {
@@ -339,15 +363,19 @@ struct Identity {
         created = Int64(info.st_birthtimespec.tv_sec) * 1_000_000_000 + Int64(info.st_birthtimespec.tv_nsec)
     }
 
-    /// Asks the file system where a folder is now.
-    static func path(of inode: UInt64, near folder: String) -> String? {
+    /// Asks the file system where a folder is now. Nil means it no longer exists.
+    static func path(of inode: UInt64, near folder: String) throws -> String? {
+        func failure() -> POSIXError { POSIXError(.init(rawValue: errno) ?? .EIO) }
         var info = stat()
-        guard stat(folder, &info) == 0 else { return nil }
+        guard stat(folder, &info) == 0 else { throw failure() }
         let descriptor = open("/.vol/\(info.st_dev)/\(inode)", O_EVTONLY)
-        guard descriptor >= 0 else { return nil }
+        guard descriptor >= 0 else {
+            if errno == ENOENT { return nil }
+            throw failure()
+        }
         defer { close(descriptor) }
         var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
-        guard fcntl(descriptor, F_GETPATH, &buffer) == 0 else { return nil }
+        guard fcntl(descriptor, F_GETPATH, &buffer) == 0 else { throw failure() }
         return buffer.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }
     }
 }

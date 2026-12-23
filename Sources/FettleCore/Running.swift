@@ -90,6 +90,10 @@ public struct Running: Sendable {
         for id in ids.prefix(max(Int(size), 0) / MemoryLayout<pid_t>.stride) where id != getpid() {
             guard let name = text(256, { proc_name(id, $0, 256) }) else { continue }
             names.insert(name)
+            // A program can also be running from inside a cache folder.
+            if let program = text(4096, { proc_pidpath(id, $0, 4096) }), program.hasPrefix(home) {
+                files.insert(OpenFile(path: program, program: appName(id) ?? name))
+            }
             let bytes = proc_pidinfo(id, PROC_PIDLISTFDS, 0, nil, 0)
             guard bytes > 0, !onlookers.contains(name) else { continue }
             var open = [proc_fdinfo](repeating: proc_fdinfo(), count: Int(bytes) / MemoryLayout<proc_fdinfo>.stride)

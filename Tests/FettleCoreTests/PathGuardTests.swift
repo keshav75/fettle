@@ -50,7 +50,7 @@ import Testing
 
     @Test(arguments: [
         "com.apple.Safari", "com.1password.1password", "COM.1Password.x", "com.bitwarden.desktop", "Keychains", "CloudKit", "Proton Pass", "proton-pass",
-        "NordPass", "Exodus", "Ledger Live", "docker-secrets-engine",
+        "NordPass", "KeyPassX", "Zoho Vault", "2FAS", "Ente Auth", "Monero", "Exodus", "Ledger Live", "docker-secrets-engine",
     ])
     func refusesProtectedNames(_ name: String) throws {
         try home.file("Library/Caches/\(name)/inner/a")

@@ -48,13 +48,14 @@ final class AppModel {
     var selection: [Finding] { findings.filter { selected.contains($0.id) } }
     var selectedBytes: Int64 { selection.reduce(0) { $0 + $1.bytes } }
     var focusedFinding: Finding? { findings.first { $0.id == focused } }
-    var latestCleanup: Cleanup? { cleanups.first { $0.id == latest && !$0.inTrash.isEmpty } }
+    var latestCleanup: Cleanup? { cleanups.first { $0.id == latest && $0.canPutAllBack } }
     func group(_ consequence: Consequence) -> [Finding] { findings.filter { $0.consequence == consequence } }
 
     // MARK: Scan
 
     func start() async {
         cleanups = await cleaner.history()
+        if let problem = await cleaner.check() { problems = [problem] }
         scan()
         await followOpenApps()
     }
@@ -173,13 +174,15 @@ final class AppModel {
     }
 
     func putBack(_ cleanup: Cleanup.ID, item: TrashedItem.ID? = nil) async {
-        let running = await Running.now()
-        let items = cleanups.first { $0.id == cleanup }?.items ?? []
-        var use: [Finding.ID: Use] = [:]
-        for (id, group) in Dictionary(grouping: items, by: \.findingID) {
-            use[id] = scanner.use(of: id, paths: group.map(\.originalPath), running: running)
+        await change {
+            let running = await Running.now()
+            let items = self.cleanups.first { $0.id == cleanup }?.items ?? []
+            var use: [Finding.ID: Use] = [:]
+            for (id, group) in Dictionary(grouping: items, by: \.findingID) {
+                use[id] = self.scanner.use(of: id, paths: group.map(\.originalPath), running: running)
+            }
+            return await self.cleaner.putBack(cleanup: cleanup, item: item, use: use)
         }
-        await change { await self.cleaner.putBack(cleanup: cleanup, item: item, use: use) }
         if problems.isEmpty, page == .clean { scan() }
     }
 

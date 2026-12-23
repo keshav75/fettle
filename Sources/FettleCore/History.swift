@@ -22,10 +22,13 @@ public struct TrashedItem: Codable, Sendable, Identifiable, Hashable {
     /// Together these identify the exact folder, so another one with the same name is never touched.
     public let inode: UInt64
     public let created: Int64?
+    /// The copy that was in the way when something was put back. "Put All Back" leaves it alone,
+    /// or pressing it twice would swap the two copies.
+    public let wasReplaced: Bool?
     public var state: State
 
     public init(id: UUID = UUID(), findingID: String, name: String, originalPath: String, trashPath: String = "",
-                bytes: Int64, inode: UInt64, created: Int64?, state: State) {
+                bytes: Int64, inode: UInt64, created: Int64?, wasReplaced: Bool? = nil, state: State) {
         self.id = id
         self.findingID = findingID
         self.name = name
@@ -34,6 +37,7 @@ public struct TrashedItem: Codable, Sendable, Identifiable, Hashable {
         self.bytes = bytes
         self.inode = inode
         self.created = created
+        self.wasReplaced = wasReplaced
         self.state = state
     }
 }
@@ -51,6 +55,7 @@ public struct Cleanup: Codable, Sendable, Identifiable, Hashable {
     }
 
     public var inTrash: [TrashedItem] { items.filter { $0.state == .inTrash } }
+    public var canPutAllBack: Bool { inTrash.contains { $0.wasReplaced != true } }
     public var deletable: [TrashedItem] { items.filter { $0.state == .inTrash || $0.state == .deleting } }
     public var bytesInTrash: Int64 { inTrash.reduce(0) { $0 + $1.bytes } }
 }
@@ -61,7 +66,7 @@ struct HistoryStore: Sendable {
 
     /// An empty list only when there really is no history. A file that can't be read is an error,
     /// so it's never mistaken for "no history" and overwritten.
-    func load() throws -> [Cleanup] {
+    func read() throws -> [Cleanup] {
         let data: Data
         do {
             data = try Data(contentsOf: file)
@@ -70,8 +75,14 @@ struct HistoryStore: Sendable {
         }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        if let cleanups = try? decoder.decode([Cleanup].self, from: data) { return cleanups }
-        // Keep the damaged file for recovery instead of overwriting it.
+        return try decoder.decode([Cleanup].self, from: data)
+    }
+
+    /// Like `read`, but keeps a damaged file aside for recovery and starts again. Only call it while holding the lock.
+    func load() throws -> [Cleanup] {
+        do {
+            return try read()
+        } catch is DecodingError {}
         let copy = file.deletingLastPathComponent().appendingPathComponent("history-damaged-\(UUID().uuidString).json")
         try FileManager.default.moveItem(at: file, to: copy)
         return []

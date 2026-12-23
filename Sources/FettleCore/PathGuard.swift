@@ -52,7 +52,8 @@ public struct PathGuard: Sendable {
     private static let secrets = [
         "keychain", "1password", "agilebits", "bitwarden", "lastpass", "dashlane", "keepass", "protonpass", "enpass",
         "nordpass", "keeper", "roboform", "strongbox", "authy", "authenticator", "yubi", "gnupg", "secret", "cloudkit",
-        "wallet", "exodus", "ledger", "electrum", "metamask", "trezor", "bitcoin",
+        "password", "keypass", "passbolt", "psono", "padloc", "buttercup", "vault", "2fas", "enteauth",
+        "wallet", "exodus", "ledger", "electrum", "metamask", "trezor", "bitcoin", "monero", "phantom", "sparrow",
     ]
     private static let appleExceptions = ["com.apple.dt.*", "com.apple.python"]
 

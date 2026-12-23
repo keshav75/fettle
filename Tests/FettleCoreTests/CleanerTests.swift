@@ -42,9 +42,39 @@ import Testing
 
         let items = await cleaner.history()[0].items
         #expect(items.map(\.state) == [.putBack, .inTrash])
-        #expect(items[1].name == "test (newer copy)")
+        #expect(items[1].wasReplaced == true)
         #expect(await cleaner.putBack(cleanup: cleanup.id, item: items[1].id).problems.isEmpty)
         #expect(home.exists("Library/Caches/x/new"))
+    }
+
+    @Test func puttingEverythingBackTwiceDoesNotSwapTheCopies() async throws {
+        let cleanup = try await trashX()
+        try home.file("Library/Caches/x/new")
+        let cleaner = home.cleaner()
+        async let first = cleaner.putBack(cleanup: cleanup.id)
+        async let second = cleaner.putBack(cleanup: cleanup.id) // A double-click.
+        _ = await (first, second)
+        #expect(home.exists("Library/Caches/x/old") && !home.exists("Library/Caches/x/new"))
+        _ = await cleaner.putBack(cleanup: cleanup.id) // Checked after each press, because two swaps cancel out.
+        #expect(home.exists("Library/Caches/x/old") && !home.exists("Library/Caches/x/new"))
+        #expect(await cleaner.history()[0].canPutAllBack == false)
+    }
+
+    @Test func undoWorksIfTheTrashIsReachedThroughALink() async throws {
+        try FileManager.default.createSymbolicLink(atPath: home.full("bin"), withDestinationPath: home.full(".Trash"))
+        try home.file("Library/Caches/x/old")
+        let cleaner = home.cleaner(trash: "bin")
+        let cleanup = try #require(await cleaner.moveToTrash([finding(home.full("Library/Caches/x"))]).cleanup)
+        #expect(await cleaner.history()[0].items[0].state == .inTrash)
+        #expect(await cleaner.putBack(cleanup: cleanup.id).problems.isEmpty)
+        #expect(home.exists("Library/Caches/x/old"))
+    }
+
+    @Test func aPutBackThatWasNotSavedIsStillRecognised() async throws {
+        let cleanup = try await trashX()
+        #expect(await home.cleaner().putBack(cleanup: cleanup.id).problems.isEmpty)
+        try home.editHistory { $0["state"] = "inTrash" }
+        #expect(await home.cleaner().history()[0].items[0].state == .putBack)
     }
 
     @Test func undoWaitsUntilTheAppIsClosedIfItMadeANewCopy() async throws {
@@ -147,6 +177,28 @@ import Testing
         #expect(home.exists("Library/Caches/x/old"))
     }
 
+    @Test func aCrashIsSortedOutLaterIfTheTrashCannotBeReadYet() async throws {
+        let cleanup = try await trashX()
+        try home.editHistory { $0["state"] = "moving"; $0["trashPath"] = "" }
+        try FileManager.default.moveItem(atPath: home.full(".Trash/x"), toPath: home.full(".Trash/x 2"))
+        chmod(home.full(".Trash"), 0)
+        #expect(await home.cleaner().history()[0].items[0].state == .moving)
+        chmod(home.full(".Trash"), 0o755)
+        let cleaner = home.cleaner()
+        #expect(await cleaner.history()[0].items[0].state == .inTrash)
+        #expect(await cleaner.putBack(cleanup: cleanup.id).problems.isEmpty)
+        #expect(home.exists("Library/Caches/x/old"))
+    }
+
+    @Test func aMoveThatReportsAnErrorButHappenedCanBeUndone() async throws {
+        try home.file("Library/Caches/x/old")
+        let cleaner = home.cleaner(afterTrashing: { _ in throw CocoaError(.fileWriteUnknown) })
+        let report = await cleaner.moveToTrash([finding(home.full("Library/Caches/x"))])
+        #expect(report.problems.count == 1)
+        #expect(await cleaner.putBack(cleanup: try #require(report.cleanup).id).problems.isEmpty)
+        #expect(home.exists("Library/Caches/x/old"))
+    }
+
     @Test func aCrashRightBeforeMovingLeavesNoTrace() async throws {
         let cleanup = try await trashX()
         #expect(await home.cleaner().putBack(cleanup: cleanup.id).problems.isEmpty)
@@ -162,6 +214,7 @@ import Testing
         _ = await first.moveToTrash([finding(home.full("Library/Caches/x"))])
         let refused = await second.moveToTrash([finding(home.full("Library/Caches/y"))])
         #expect(refused.problems.map(\.name) == ["Fettle is open twice"] && home.exists("Library/Caches/y/a"))
+        #expect(await second.check()?.name == "Fettle is open twice")
         #expect(await second.history().count == 1)
         _ = await first.history() // Keeps the first copy open until here.
     }
@@ -172,6 +225,7 @@ import Testing
         try home.file("Library/Caches/y/a")
         #expect(await home.cleaner().moveToTrash([finding(home.full("Library/Caches/y"))]).problems.count == 1)
         #expect(home.exists("Library/Caches/y/a"))
+        #expect(await home.cleaner().check() != nil) // Said straight away, not shown as "no history".
         chmod(home.historyFile.path, 0o644)
         #expect(await home.cleaner().history().map(\.id) == [cleanup.id])
 

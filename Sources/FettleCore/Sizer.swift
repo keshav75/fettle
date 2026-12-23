@@ -35,16 +35,23 @@ public enum Sizer {
                 guard let info = entry.pointee.fts_statp?.pointee else { continue }
                 let bytes = Int64(info.st_blocks) * 512
                 result.files += 1
+                let clone = bytes > 0 ? cloneInfo(entry.pointee.fts_accpath) : nil
+                let own = min(clone?.own ?? bytes, bytes)
                 if info.st_nlink > 1 {
-                    links[info.st_ino, default: Shared(copies: Int(info.st_nlink), bytes: bytes)].seen += 1
-                } else if bytes > 0, let clone = cloneInfo(entry.pointee.fts_accpath), clone.copies > 1, clone.own < bytes {
-                    result.bytes += clone.own
+                    // Counted once, however many of its names are in here.
+                    if links[info.st_ino] == nil { result.sharedBytes += bytes - own }
+                    links[info.st_ino, default: Shared(copies: Int(info.st_nlink), bytes: own)].seen += 1
+                    continue
+                }
+                result.bytes += own
+                if let clone, clone.copies > 1 {
                     var shared = clones[clone.id] ?? Shared(copies: clone.copies)
                     shared.seen += 1
-                    shared.bytes = max(shared.bytes, bytes - clone.own)
+                    shared.bytes = max(shared.bytes, bytes - own)
                     clones[clone.id] = shared
                 } else {
-                    result.bytes += bytes
+                    // Shares space with a copy that has since been edited. There's no telling where that copy is.
+                    result.sharedBytes += bytes - own
                 }
             case FTS_DNR, FTS_ERR, FTS_NS:
                 result.unreadable += 1
@@ -58,16 +65,17 @@ public enum Sizer {
         return result
     }
 
-    /// How much of a clone is its own, and how many copies share the rest. Nil for ordinary files.
+    /// How much of a clone is its own, and how many untouched copies share the rest. Nil for ordinary files.
     private static func cloneInfo(_ path: UnsafePointer<CChar>) -> (own: Int64, id: UInt64, copies: Int)? {
-        let sharing = attrgroup_t(ATTR_CMNEXT_CLONEID | ATTR_CMNEXT_CLONE_REFCNT)
-        guard let clone = ask(path, sharing, { ($0.loadUnaligned(as: UInt64.self),
-                                               $0.loadUnaligned(fromByteOffset: 8, as: UInt32.self)) }),
-              clone.1 > 1,
-              // Slow for files in many pieces, so it's only asked about clones.
+        let sharing = attrgroup_t(ATTR_CMNEXT_CLONEID | ATTR_CMNEXT_EXT_FLAGS | ATTR_CMNEXT_CLONE_REFCNT)
+        guard let clone = ask(path, sharing, { (id: $0.loadUnaligned(as: UInt64.self),
+                                               flags: $0.loadUnaligned(fromByteOffset: 8, as: UInt64.self),
+                                               copies: $0.loadUnaligned(fromByteOffset: 16, as: UInt32.self)) }),
+              clone.copies > 1 || clone.flags & UInt64(EF_MAY_SHARE_BLOCKS) != 0,
+              // Slow for files in many pieces, so it's only asked when it matters.
               let own = ask(path, attrgroup_t(ATTR_CMNEXT_PRIVATESIZE), { $0.loadUnaligned(as: Int64.self) })
         else { return nil }
-        return (own, clone.0, Int(clone.1))
+        return (own, clone.id, Int(clone.copies))
     }
 
     private static func ask<Answer>(_ path: UnsafePointer<CChar>, _ attributes: attrgroup_t,
