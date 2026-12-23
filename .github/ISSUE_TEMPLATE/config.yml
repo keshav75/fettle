@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a safety problem privately
+    url: https://github.com/keshav75/fettle/security/advisories/new
+    about: Use this if Fettle touched a file it shouldn't have.

@@ -1,0 +1,24 @@
+name: Something went wrong
+description: Fettle did something unexpected
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: "If Fettle touched a file it shouldn't have, please [report it privately](https://github.com/keshav75/fettle/security/advisories/new) instead."
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to see it again
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      placeholder: Fettle 0.1.0, macOS 15.5, Apple silicon
+    validations:
+      required: true
