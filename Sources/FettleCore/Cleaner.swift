@@ -112,8 +112,9 @@ public actor Cleaner {
                     continue
                 }
                 do {
-                    try pathGuard.check(part.path)
-                    try moveRecorded(part.path, bytes: part.bytes, findingID: finding.id, name: finding.name, in: 0)
+                    try pathGuard.check(part.path, in: finding.place)
+                    try moveRecorded(part.path, bytes: part.bytes, findingID: finding.id, place: finding.place,
+                                     name: finding.name, in: 0)
                 } catch let stop as Stop {
                     report.problems.append(Problem(name: finding.name, reason: stop.reason))
                     break moving
@@ -135,10 +136,10 @@ public actor Cleaner {
     private struct Stop: Error { let reason: String }
 
     /// Writes down the move, makes it, then writes down where it went.
-    private func moveRecorded(_ path: String, bytes: Int64, findingID: String, name: String,
+    private func moveRecorded(_ path: String, bytes: Int64, findingID: String, place: Place, name: String,
                               wasReplaced: Bool? = nil, in row: Int) throws {
         let identity = try Identity(path)
-        let item = TrashedItem(findingID: findingID, name: name, originalPath: path, bytes: bytes, inode: identity.inode,
+        let item = TrashedItem(findingID: findingID, place: place, name: name, originalPath: path, bytes: bytes, inode: identity.inode,
                                created: identity.created, wasReplaced: wasReplaced, state: .moving)
         cleanups[row].items.append(item)
         let column = cleanups[row].items.count - 1
@@ -213,8 +214,12 @@ public actor Cleaner {
             case .there: break
             }
             do {
-                try pathGuard.checkPlace(item.originalPath)
+                let place = item.place ?? .cache
+                try pathGuard.checkPlace(item.originalPath, in: place)
                 let parent = (item.originalPath as NSString).deletingLastPathComponent
+                if place == .project, !FileManager.default.fileExists(atPath: parent) {
+                    return "The project it belongs to has been moved or deleted, so there's nowhere to put it back."
+                }
                 try FileManager.default.createDirectory(atPath: parent, withIntermediateDirectories: true)
 
                 // The app may have started a new cache since. The one being put back wins, and the other
@@ -223,9 +228,9 @@ public actor Cleaner {
                     let use = use[item.findingID] ?? Use()
                     let programs = use.blockedBy + (use.busyPaths[item.originalPath] ?? [])
                     if !programs.isEmpty { return Self.inUse(programs) }
-                    try pathGuard.check(item.originalPath)
+                    try pathGuard.check(item.originalPath, in: place)
                     let bytes = Sizer.measure(item.originalPath)?.bytes ?? 0
-                    try moveRecorded(item.originalPath, bytes: bytes, findingID: item.findingID,
+                    try moveRecorded(item.originalPath, bytes: bytes, findingID: item.findingID, place: place,
                                      name: item.name, wasReplaced: true, in: row)
                     report.notes.append("\(item.name): another copy was in its place. That one is now in the Trash and listed in History.")
                 }

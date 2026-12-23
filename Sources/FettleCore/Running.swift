@@ -35,11 +35,14 @@ public struct Running: Sendable {
     public var apps: [App]
     public var processes: Set<String>
     public var openFiles: Set<OpenFile>
+    /// The folder each program was started in, such as a project whose server is running.
+    public var workingFolders: Set<OpenFile>
 
-    public init(apps: [App] = [], processes: Set<String> = [], openFiles: Set<OpenFile> = []) {
+    public init(apps: [App] = [], processes: Set<String> = [], openFiles: Set<OpenFile> = [], workingFolders: Set<OpenFile> = []) {
         self.apps = apps
         self.processes = processes
         self.openFiles = openFiles
+        self.workingFolders = workingFolders
     }
 
     @MainActor public static func now() async -> Running {
@@ -48,8 +51,9 @@ public struct Running: Sendable {
             return App(name: app.localizedName ?? id, bundleID: id)
         }
         return await Task.detached(priority: .userInitiated) {
-            let (processes, openFiles) = programs(filesUnder: NSHomeDirectory() + "/")
-            return Running(apps: apps, processes: processes, openFiles: openFiles)
+            var running = programs(filesUnder: NSHomeDirectory() + "/")
+            running.apps = apps
+            return running
         }.value
     }
 
@@ -79,20 +83,38 @@ public struct Running: Sendable {
         return Use(blockedBy: names.union(busy.values.joined()).sorted())
     }
 
+    /// Which programs are working in a project. A terminal that's only sitting in the folder doesn't count.
+    func use(ofProject root: String) -> Use {
+        let inside = root.lowercased() + "/"
+        let programs = openFiles.union(workingFolders.filter { !Self.shells.contains($0.program) })
+            .filter { ($0.path.lowercased() + "/").hasPrefix(inside) }
+        return Use(blockedBy: Set(programs.map(\.program)).sorted())
+    }
+
+    private static let shells: Set<String> = ["zsh", "bash", "fish", "sh", "login", "tmux", "screen", "nu"]
+
     /// Programs that only look at files in passing.
     private static let onlookers: Set<String> = ["mds", "mds_stores", "mdworker", "mdworker_shared", "Finder", "fseventsd"]
 
-    private static func programs(filesUnder home: String) -> (names: Set<String>, files: Set<OpenFile>) {
+    private static func programs(filesUnder home: String) -> Running {
         var ids = [pid_t](repeating: 0, count: 16_384)
         let size = proc_listpids(UInt32(PROC_ALL_PIDS), 0, &ids, Int32(ids.count * MemoryLayout<pid_t>.stride))
         var names: Set<String> = []
         var files: Set<OpenFile> = []
+        var folders: Set<OpenFile> = []
         for id in ids.prefix(max(Int(size), 0) / MemoryLayout<pid_t>.stride) where id != getpid() {
             guard let name = text(256, { proc_name(id, $0, 256) }) else { continue }
             names.insert(name)
             // A program can also be running from inside a cache folder.
             if let program = text(4096, { proc_pidpath(id, $0, 4096) }), program.hasPrefix(home) {
                 files.insert(OpenFile(path: program, program: appName(id) ?? name))
+            }
+            var paths = proc_vnodepathinfo()
+            if proc_pidinfo(id, PROC_PIDVNODEPATHINFO, 0, &paths, Int32(MemoryLayout<proc_vnodepathinfo>.size)) > 0 {
+                let folder = withUnsafeBytes(of: &paths.pvi_cdir.vip_path) {
+                    String(cString: $0.bindMemory(to: CChar.self).baseAddress!)
+                }
+                if folder.hasPrefix(home) { folders.insert(OpenFile(path: folder, program: appName(id) ?? name)) }
             }
             let bytes = proc_pidinfo(id, PROC_PIDLISTFDS, 0, nil, 0)
             guard bytes > 0, !onlookers.contains(name) else { continue }
@@ -112,7 +134,7 @@ public struct Running: Sendable {
                 files.insert(OpenFile(path: path, program: program!))
             }
         }
-        return (names, files)
+        return Running(processes: names, openFiles: files, workingFolders: folders)
     }
 
     /// "Google Chrome" for any of Chrome's many helper processes.

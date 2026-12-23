@@ -144,8 +144,8 @@ import Testing
         #expect(!home.exists("Library/Caches/closed") && !home.exists("Library/Caches/log2"))
 
         let moved = Set(try #require(report.cleanup).items.map(\.originalPath))
-        #expect(logs.without(moved)?.parts.map(\.path) == [home.full("Library/Caches/log1")])
-        #expect(finding(home.full("Library/Caches/closed")).without(moved) == nil)
+        #expect(moved == [home.full("Library/Caches/closed"), home.full("Library/Caches/log2")])
+        #expect(logs.keeping([home.full("Library/Caches/log1")])?.parts.count == 1 && logs.keeping([]) == nil)
     }
 
     // MARK: Keeping the record

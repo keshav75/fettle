@@ -5,17 +5,23 @@ public struct Finding: Identifiable, Sendable, Hashable {
     public struct Part: Sendable, Hashable {
         public let path: String
         public let bytes: Int64
-        public init(path: String, bytes: Int64) {
+        /// What this one folder is, when the item is made of different kinds of things.
+        public let note: String?
+        public init(path: String, bytes: Int64, note: String? = nil) {
             self.path = path
             self.bytes = bytes
+            self.note = note
         }
     }
 
     public let id: String
+    public let place: Place
     public let name: String
     public let consequence: Consequence
     public let what: String
     public let ifRemoved: String
+    /// When anything in a project last changed.
+    public let changed: Date?
     public private(set) var parts: [Part]
     public var sharedBytes: Int64
     public var unreadable: Int
@@ -23,23 +29,25 @@ public struct Finding: Identifiable, Sendable, Hashable {
     public var blockedBy: [String]
     public var bytes: Int64 { parts.reduce(0) { $0 + $1.bytes } }
 
-    public init(id: String, name: String, consequence: Consequence, what: String, ifRemoved: String,
-                parts: [Part], sharedBytes: Int64 = 0, unreadable: Int = 0, blockedBy: [String] = []) {
+    public init(id: String, place: Place = .cache, name: String, consequence: Consequence, what: String, ifRemoved: String,
+                changed: Date? = nil, parts: [Part], sharedBytes: Int64 = 0, unreadable: Int = 0, blockedBy: [String] = []) {
         self.id = id
+        self.place = place
         self.name = name
         self.consequence = consequence
         self.what = what
         self.ifRemoved = ifRemoved
+        self.changed = changed
         self.parts = parts
         self.sharedBytes = sharedBytes
         self.unreadable = unreadable
         self.blockedBy = blockedBy
     }
 
-    /// What's left after some of it has been moved, or nil if that was all of it.
-    public func without(_ paths: Set<String>) -> Finding? {
+    /// The same item with only some of its folders, or nil if none are left.
+    public func keeping(_ paths: Set<String>) -> Finding? {
         var rest = self
-        rest.parts.removeAll { paths.contains($0.path) }
+        rest.parts.removeAll { !paths.contains($0.path) }
         return rest.parts.isEmpty ? nil : rest
     }
 }
@@ -57,6 +65,31 @@ public enum ScanEvent: Sendable {
     case started(total: Int)
     /// One more place was measured. The finding is nil when it was too small to list.
     case measured(Finding?)
+    /// Projects that were left out because they changed recently.
+    case recent(Int)
+
+    /// Measures four places at a time in the background and reports each as soon as it's done.
+    static func stream<Item: Sendable>(_ find: @escaping @Sendable (_ report: (ScanEvent) -> Void) -> [Item],
+                                       measure: @escaping @Sendable (Item) -> Finding?) -> AsyncStream<ScanEvent> {
+        AsyncStream { continuation in
+            let task = Task.detached(priority: .userInitiated) {
+                var waiting = find { continuation.yield($0) }[...]
+                continuation.yield(.started(total: waiting.count))
+                await withTaskGroup(of: Finding?.self) { group in
+                    for _ in 0..<4 {
+                        if let next = waiting.popFirst() { group.addTask { measure(next) } }
+                    }
+                    while let finding = await group.next() {
+                        if Task.isCancelled { break }
+                        continuation.yield(.measured(finding))
+                        if let next = waiting.popFirst() { group.addTask { measure(next) } }
+                    }
+                }
+                continuation.finish()
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
 }
 
 public struct Scanner: Sendable {
@@ -113,24 +146,7 @@ public struct Scanner: Sendable {
 
     /// Scans in the background and reports each place as soon as it's measured.
     public func scan(running: Running) -> AsyncStream<ScanEvent> {
-        AsyncStream { continuation in
-            let task = Task.detached(priority: .userInitiated) {
-                var waiting = candidates()[...]
-                continuation.yield(.started(total: waiting.count))
-                await withTaskGroup(of: Finding?.self) { group in
-                    for _ in 0..<4 {
-                        if let next = waiting.popFirst() { group.addTask { measure(next, running: running) } }
-                    }
-                    while let finding = await group.next() {
-                        if Task.isCancelled { break }
-                        continuation.yield(.measured(finding))
-                        if let next = waiting.popFirst() { group.addTask { measure(next, running: running) } }
-                    }
-                }
-                continuation.finish()
-            }
-            continuation.onTermination = { _ in task.cancel() }
-        }
+        ScanEvent.stream({ _ in candidates() }) { measure($0, running: running) }
     }
 
     private func measure(_ candidate: Candidate, running: Running) -> Finding? {

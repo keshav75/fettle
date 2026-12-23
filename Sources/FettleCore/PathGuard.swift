@@ -1,5 +1,10 @@
 import Foundation
 
+/// What sort of place something is in. Each has its own list of what may be touched.
+public enum Place: String, Codable, Sendable {
+    case cache, project
+}
+
 /// The last word on whether Fettle may touch a path.
 ///
 /// The allowed places live here in code, not in `rules.json`, so a mistaken rule can never
@@ -43,6 +48,21 @@ public struct PathGuard: Sendable {
         "dawngraphitecache", "dawnwebgpucache",
     ]
 
+    /// Folders inside a project that tools fill by themselves.
+    static let projectFolders: Set<String> = [
+        "node_modules", ".next", ".nuxt", ".svelte-kit", ".angular", ".turbo", ".parcel-cache", ".venv", "venv",
+        "target", "build", ".gradle", "pods", ".build", ".dart_tool",
+    ]
+
+    /// Folders in home that don't hold projects.
+    static let notProjects: Set<String> = ["library", "applications", "movies", "music", "pictures", "public"]
+
+    /// Folders that look like one file in Finder. Nothing inside them is a project.
+    static func isPackage(_ name: String) -> Bool {
+        ["app", "appex", "bundle", "framework", "photoslibrary", "xcarchive", "sparsebundle"]
+            .contains((name as NSString).pathExtension.lowercased())
+    }
+
     // MARK: Never touched, wherever they appear
 
     private static let protected = ["*.photoslibrary", "com.apple.*"]
@@ -60,8 +80,8 @@ public struct PathGuard: Sendable {
     // MARK: Checks
 
     /// Full check for something that is about to be measured or moved.
-    public func check(_ path: String) throws(Refusal) {
-        try checkPlace(path)
+    public func check(_ path: String, in place: Place = .cache) throws(Refusal) {
+        try checkPlace(path, in: place)
         var info = stat()
         guard lstat(path, &info) == 0 else { throw .missing }
         guard info.st_uid == getuid() else { throw .notYours }
@@ -69,7 +89,7 @@ public struct PathGuard: Sendable {
     }
 
     /// Checks the location only, so it also works for a path that doesn't exist right now (undo).
-    public func checkPlace(_ path: String) throws(Refusal) {
+    public func checkPlace(_ path: String, in place: Place = .cache) throws(Refusal) {
         guard path.hasPrefix("/"), !path.unicodeScalars.contains(where: { $0.value < 32 || $0.value == 127 })
         else { throw .malformed }
         let parts = path.dropFirst().split(separator: "/", omittingEmptySubsequences: false).map(String.init)
@@ -77,13 +97,12 @@ public struct PathGuard: Sendable {
         guard path.hasPrefix(home + "/") else { throw .outsideAllowedPlaces }
 
         let relative = String(path.dropFirst(home.count + 1)).lowercased()
-        guard Self.isAllowed(relative) else { throw .outsideAllowedPlaces }
-
-        for name in relative.split(separator: "/").map(String.init) {
-            if Self.appleExceptions.contains(where: { Glob.matches(name, $0) }) { continue }
-            if Self.protected.contains(where: { Glob.matches(name, $0) }) { throw .protected }
-            let letters = name.filter { $0.isLetter || $0.isNumber }
-            if Self.secrets.contains(where: letters.contains) { throw .protected }
+        switch place {
+        case .cache:
+            guard Self.isAllowed(relative) else { throw .outsideAllowedPlaces }
+            try Self.checkNames(relative)
+        case .project:
+            guard Self.isProjectFolder(relative) else { throw .outsideAllowedPlaces }
         }
 
         var current = home
@@ -93,6 +112,24 @@ public struct PathGuard: Sendable {
             guard lstat(current, &info) == 0 else { break }
             if info.st_mode & S_IFMT == S_IFLNK { throw .link }
         }
+    }
+
+    private static func checkNames(_ relative: String) throws(Refusal) {
+        for name in relative.split(separator: "/").map(String.init) {
+            if Self.appleExceptions.contains(where: { Glob.matches(name, $0) }) { continue }
+            if Self.protected.contains(where: { Glob.matches(name, $0) }) { throw .protected }
+            let letters = name.filter { $0.isLetter || $0.isNumber }
+            if Self.secrets.contains(where: letters.contains) { throw .protected }
+        }
+    }
+
+    /// Only a folder with one of the known names, directly in someone's project. Never one inside another,
+    /// in a hidden folder, or in an app.
+    private static func isProjectFolder(_ relative: String) -> Bool {
+        let parts = relative.split(separator: "/").map(String.init)
+        guard parts.count >= 2, projectFolders.contains(parts.last!), !notProjects.contains(parts[0]),
+              !relative.hasPrefix("go/pkg/") else { return false }
+        return !parts.dropLast().contains { $0.hasPrefix(".") || $0 == "node_modules" || isPackage($0) }
     }
 
     private static func isAllowed(_ relative: String) -> Bool {
