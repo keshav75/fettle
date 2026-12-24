@@ -27,6 +27,19 @@ Open [`rules.json`](Sources/FettleCore/Resources/rules.json) and add an entry ab
 
 Then run `swift test`. It checks that your rule is complete and only points at allowed places.
 
+## Add a kind of project folder
+
+Open [`projects.json`](Sources/FettleCore/Resources/projects.json). `beside` lists files that prove a tool made the folder: at least one must be next to it. `restore` says how to get it back, and the first entry whose `file` exists is used. If people might keep their own files in the folder, `only` lists every name the tool puts at the top of it. For folders full of packages, `eachHas` names a file that every package has, and `listedIn` names the tool's own list of them.
+
+```json
+{
+  "id": "example", "folder": ".example", "beside": ["example.toml"], "consequence": "rebuilds",
+  "what": "Example's build cache. The next build takes longer."
+}
+```
+
+A new folder name also has to be added to `projectFolders` in `PathGuard.swift`. Please don't add names that people use for their own files, unless `inside` can prove what it is.
+
 ## Change the code
 
 - `Sources/FettleCore`: scanning, safety and undo. No interface code.

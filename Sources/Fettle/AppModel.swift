@@ -3,60 +3,74 @@ import SwiftUI
 
 @MainActor @Observable
 final class AppModel {
-    enum Page: Hashable { case clean, history }
+    enum Page: Hashable { case clean, projects, apps, history }
 
-    var page = Page.clean
-    var findings: [Finding] = []
-    var selected: Set<Finding.ID> = []
-    var focused: Finding.ID?
-
-    var isScanning = false
-    var measured = 0
-    var total = 0
+    var page = Page.clean {
+        didSet { if let board, !board.hasScanned, !isDemo { scan(board) } }
+    }
+    let clean = Board(.cache)
+    let projects = Board(.project)
+    let apps = Board(.app)
+    private var boards: [Board] { [clean, projects, apps] }
+    /// The results on the current page.
+    var board: Board? {
+        switch page {
+        case .clean: clean
+        case .projects: projects
+        case .apps: apps
+        case .history: nil
+        }
+    }
 
     var isWorking = false
     var cleanups: [Cleanup] = []
-    /// The cleanup that was just made, shown at the bottom until the next scan.
-    var latest: Cleanup.ID?
     var problems: [Problem] = []
     var notes: [String] = []
 
     var freeBytes: Int64 = 0
     var diskBytes: Int64 = 0
 
-    private let scanner: FettleCore.Scanner
+    /// Folders someone asked Fettle to search for projects, as well as the usual ones.
+    private(set) var addedFolders: [String] {
+        didSet { UserDefaults.standard.set(addedFolders, forKey: Self.addedFoldersKey) }
+    }
+    private static let addedFoldersKey = "projectFolders"
+
+    private var scanners: Scanners
     private let cleaner: Cleaner
-    private var scanTask: Task<Void, Never>?
 
     /// Showing made-up results. Nothing may be moved, and the cleaner points at an empty temporary folder
     /// so it couldn't be even if this were ignored.
     let isDemo: Bool
 
-    init(isDemo: Bool = false) {
-        self.isDemo = isDemo
+    convenience init(isDemo: Bool = false) {
         let home = isDemo ? FileManager.default.temporaryDirectory.appendingPathComponent("fettle-demo-\(UUID().uuidString)")
             : FileManager.default.homeDirectoryForCurrentUser
         let support = home.appendingPathComponent("Library/Application Support/Fettle")
-        scanner = FettleCore.Scanner(home: home, rules: (try? RuleCatalog.load()) ?? [])
-        cleaner = Cleaner(home: home, trashCan: SystemTrash(home: home),
-                          historyFile: support.appendingPathComponent("history.json"))
+        let added = isDemo ? [] : UserDefaults.standard.stringArray(forKey: Self.addedFoldersKey) ?? []
+        self.init(
+            scanners: Scanners(caches: FettleCore.Scanner(home: home, rules: (try? RuleCatalog.load()) ?? []),
+                               projects: ProjectScanner(home: home, kinds: (try? ProjectKind.load()) ?? [], extraFolders: added),
+                               apps: AppScanner(home: home)),
+            cleaner: Cleaner(home: home, trashCan: SystemTrash(home: home), historyFile: support.appendingPathComponent("history.json")),
+            addedFolders: added, isDemo: isDemo)
     }
 
-    // MARK: What the views read
+    init(scanners: Scanners, cleaner: Cleaner, addedFolders: [String] = [], isDemo: Bool = false) {
+        self.scanners = scanners
+        self.cleaner = cleaner
+        self.addedFolders = addedFolders
+        self.isDemo = isDemo
+    }
 
-    var totalBytes: Int64 { findings.reduce(0) { $0 + $1.bytes } }
-    var selection: [Finding] { findings.filter { selected.contains($0.id) } }
-    var selectedBytes: Int64 { selection.reduce(0) { $0 + $1.bytes } }
-    var focusedFinding: Finding? { findings.first { $0.id == focused } }
-    var latestCleanup: Cleanup? { cleanups.first { $0.id == latest && $0.canPutAllBack } }
-    func group(_ consequence: Consequence) -> [Finding] { findings.filter { $0.consequence == consequence } }
+    func latestCleanup(_ board: Board) -> Cleanup? { cleanups.first { $0.id == board.latest && $0.canPutAllBack } }
 
     // MARK: Scan
 
     func start() async {
         cleanups = await cleaner.history()
         if let problem = await cleaner.check() { problems = [problem] }
-        scan()
+        scan(clean)
         await followOpenApps()
     }
 
@@ -78,52 +92,52 @@ final class AppModel {
 
     private func updateUse() async {
         let running = await Running.now()
-        for index in findings.indices {
-            let finding = findings[index]
-            findings[index].blockedBy = scanner.use(of: finding.id, paths: finding.parts.map(\.path), running: running).blockedBy
-            if !findings[index].blockedBy.isEmpty { selected.remove(finding.id) }
+        for board in boards {
+            for index in board.findings.indices {
+                let finding = board.findings[index]
+                board.findings[index].blockedBy = scanners.use(of: finding, running: running).blockedBy
+                if !board.findings[index].blockedBy.isEmpty { board.selected.remove(finding.id) }
+            }
         }
     }
 
-    /// Notices when the Trash was emptied in Finder.
+    /// Notices when the Trash was emptied, or an app was removed, in Finder.
     private func updateHistory() async {
         guard !isWorking else { return }
         cleanups = await cleaner.history()
+        await updateApps()
     }
 
-    func scan() {
-        scanTask?.cancel()
-        findings = []
-        selected = []
-        focused = nil
-        latest = nil
-        measured = 0
-        total = 0
-        isScanning = true
+    /// Notices apps that were removed or moved outside Fettle, and other copies of ones that were moved here.
+    private func updateApps() async {
+        guard !apps.isScanning, !apps.findings.isEmpty else { return }
+        let old = apps.findings, scanner = scanners.apps, running = await Running.now()
+        let new = await Task.detached { scanner.refreshed(old, running: running) }.value
+        if !apps.isScanning, new != old, apps.findings.map(\.id) == old.map(\.id) { apps.replace(with: new) }
+    }
+
+    func scan(_ board: Board) {
+        guard !board.isLocked else { return }
+        board.reset()
         updateDisk()
-        scanTask = Task {
+        board.scanTask = Task {
             let running = await Running.now()
             guard !Task.isCancelled else { return }
-            for await event in scanner.scan(running: running) {
+            for await event in scanners.scan(board.place, running: running) {
                 guard !Task.isCancelled else { return }
                 switch event {
-                case .started(let count): total = count
+                case .started(let count): board.total = count
+                case .recent(let count): board.recent += count
                 case .measured(let finding):
-                    measured += 1
-                    if let finding { add(finding) }
+                    board.measured += 1
+                    if let finding { board.add(finding) }
                 }
             }
             guard !Task.isCancelled else { return }
-            isScanning = false
+            board.isScanning = false
             await updateUse()
-            if focused == nil { focused = findings.first?.id }
+            if board.focused == nil { board.focused = board.findings.first?.id }
         }
-    }
-
-    private func add(_ finding: Finding) {
-        findings.append(finding)
-        findings.sort { ($0.consequence, $1.bytes, $0.id) < ($1.consequence, $0.bytes, $1.id) }
-        if finding.consequence == .rebuilds, finding.blockedBy.isEmpty { selected.insert(finding.id) }
     }
 
     private func updateDisk() {
@@ -133,43 +147,52 @@ final class AppModel {
         diskBytes = Int64(values?.volumeTotalCapacity ?? 0)
     }
 
-    // MARK: Select
+    // MARK: Folders to search for projects
 
-    func toggle(_ finding: Finding) {
-        guard finding.blockedBy.isEmpty else { return }
-        if selected.remove(finding.id) == nil { selected.insert(finding.id) }
+    func addFolder() {
+        guard !isWorking, !stopForDemo() else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.prompt = "Search Here"
+        panel.message = "Choose a folder with projects in it, such as Documents."
+        guard panel.runModal() == .OK, let folder = panel.url else { return }
+        guard let path = scanners.projects.searchable(folder.path) else {
+            problems = [Problem(name: folder.lastPathComponent, reason: "Fettle can only look for projects inside your home folder, and not in Library or your media folders.")]
+            return
+        }
+        if !addedFolders.contains(path) { setFolders(addedFolders + [path]) }
     }
 
-    func isAllSelected(_ consequence: Consequence) -> Bool {
-        let available = group(consequence).filter(\.blockedBy.isEmpty)
-        return !available.isEmpty && available.allSatisfy { selected.contains($0.id) }
+    func removeFolder(_ path: String) {
+        guard !isWorking else { return }
+        setFolders(addedFolders.filter { $0 != path })
     }
 
-    func setAll(_ consequence: Consequence, _ on: Bool) {
-        let ids = group(consequence).filter(\.blockedBy.isEmpty).map(\.id)
-        if on { selected.formUnion(ids) } else { selected.subtract(ids) }
+    private func setFolders(_ folders: [String]) {
+        addedFolders = folders
+        scanners.projects.extraFolders = folders
+        scan(projects)
     }
 
     // MARK: Act
 
-    func moveToTrash() async {
-        let chosen = selection
-        guard !chosen.isEmpty, !isWorking, !isScanning, !stopForDemo() else { return }
+    func moveToTrash(_ board: Board) async {
+        let chosen = board.chosen
+        guard !chosen.isEmpty, !isWorking, !board.isScanning, !stopForDemo() else { return }
         isWorking = true
-        defer { isWorking = false }
-        let running = await Running.now()
-        var use: [Finding.ID: Use] = [:]
-        for finding in chosen { use[finding.id] = scanner.use(of: finding.id, paths: finding.parts.map(\.path), running: running) }
-        let report = await cleaner.moveToTrash(chosen, use: use)
+        board.isLocked = true
+        defer {
+            isWorking = false
+            board.isLocked = false
+        }
+        let report = await scanners.moveToTrash(chosen, withData: board.withData, using: cleaner) { await Running.now() }
         cleanups = await cleaner.history()
-        latest = report.cleanup?.id
+        board.latest = report.cleanup?.id
         problems = report.problems
-
-        let moved = Set(report.cleanup?.items.map(\.originalPath) ?? [])
-        withAnimation(.snappy) { findings = findings.compactMap { $0.without(moved) } }
-        selected = []
+        board.took(Set(report.cleanup?.items.map(\.originalPath) ?? []))
+        if board === apps { await updateApps() }
         await updateUse()
-        if focusedFinding == nil { focused = findings.first?.id }
         updateDisk()
     }
 
@@ -177,13 +200,25 @@ final class AppModel {
         await change {
             let running = await Running.now()
             let items = self.cleanups.first { $0.id == cleanup }?.items ?? []
-            var use: [Finding.ID: Use] = [:]
+            var uses: [Finding.ID: Use] = [:]
             for (id, group) in Dictionary(grouping: items, by: \.findingID) {
-                use[id] = self.scanner.use(of: id, paths: group.map(\.originalPath), running: running)
+                uses[id] = self.scanners.use(of: id, in: group[0].place ?? .cache, paths: group.map(\.originalPath), running: running)
             }
-            return await self.cleaner.putBack(cleanup: cleanup, item: item, use: use)
+            return await self.cleaner.putBack(cleanup: cleanup, item: item, use: uses)
         }
-        if problems.isEmpty, page == .clean { scan() }
+        let items = cleanups.first { $0.id == cleanup }?.items ?? []
+        let back = Set(items.filter { $0.state == .putBack }.map(\.originalPath))
+        for board in boards {
+            if board.latest == cleanup, board.isOutdated {
+                scan(board)
+            } else if board.latest == cleanup {
+                board.gotBack(allExcept: Set(items.map(\.originalPath)).subtracting(back))
+                await updateUse()
+            } else if items.contains(where: { ($0.place ?? .cache) == board.place && back.contains($0.originalPath) }) {
+                // From an older cleanup, so there's no list to go back to. It's scanned again on the next visit.
+                board.hasScanned = false
+            }
+        }
     }
 
     func deleteForGood(_ cleanup: Cleanup.ID, item: TrashedItem.ID? = nil) async {

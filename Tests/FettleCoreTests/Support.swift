@@ -48,6 +48,49 @@ final class FakeHome: Sendable {
     }
 }
 
+extension FakeHome {
+    /// Runs real git in a folder of this home, without anyone's own git settings.
+    func text(_ relative: String, _ text: String) throws {
+        try file(relative)
+        try Data(text.utf8).write(to: URL(fileURLWithPath: full(relative)))
+    }
+
+    func git(_ folder: String, _ commands: String...) throws {
+        for command in commands {
+            let process = Process(), output = Pipe()
+            process.executableURL = URL(fileURLWithPath: "/bin/sh")
+            process.arguments = ["-c", "cd \"$1\" && git \(command)", "sh", full(folder)]
+            process.environment = ["PATH": "/usr/bin:/bin", "HOME": path, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1",
+                                   "GIT_AUTHOR_NAME": "a", "GIT_AUTHOR_EMAIL": "a@a", "GIT_COMMITTER_NAME": "a", "GIT_COMMITTER_EMAIL": "a@a"]
+            process.standardOutput = output
+            process.standardError = output
+            try process.run()
+            let text = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            process.waitUntilExit()
+            guard process.terminationStatus == 0 else { throw GitFailed(message: "git \(command): \(text)") }
+        }
+    }
+    struct GitFailed: Error { let message: String }
+
+    /// Makes everything in a folder look as if nobody had touched it for this long.
+    func age(_ relative: String, days: Double = 100) throws {
+        let date = Date().addingTimeInterval(-days * 86_400)
+        let root = full(relative)
+        let inside = FileManager.default.enumerator(atPath: root)?.compactMap { ($0 as? String).map { root + "/" + $0 } } ?? []
+        for path in inside + [root] {
+            var info = stat()
+            guard lstat(path, &info) == 0 else { continue }
+            guard info.st_mode & S_IFMT != S_IFLNK else {
+                let time = timeval(tv_sec: Int(date.timeIntervalSince1970), tv_usec: 0)
+                lutimes(path, [time, time])
+                continue
+            }
+            chmod(path, info.st_mode | 0o200) // Git makes its own files read-only.
+            try FileManager.default.setAttributes([.creationDate: date, .modificationDate: date], ofItemAtPath: path)
+        }
+    }
+}
+
 struct FakeTrash: TrashCan {
     let folder: String
     /// The same folder, possibly spelled another way.
@@ -60,6 +103,18 @@ struct FakeTrash: TrashCan {
         try FileManager.default.moveItem(atPath: path, toPath: target)
         try afterTrashing(path)
         return returned + "/" + (target as NSString).lastPathComponent
+    }
+}
+
+/// Like a folder that macOS gives a Trash of its own.
+struct ElsewhereTrash: TrashCan {
+    let folder: String
+    let other: String
+    func trash(_ path: String) throws -> String {
+        var target = other + "/" + (path as NSString).lastPathComponent
+        if FileManager.default.fileExists(atPath: target) { target += " 2" }
+        try FileManager.default.moveItem(atPath: path, toPath: target)
+        return target
     }
 }
 

@@ -8,7 +8,9 @@ Please report it privately with GitHub's [**Report a vulnerability**](https://gi
 
 Things we want to hear about:
 
-- Fettle touches anything outside its allowed cache folders
+- Fettle touches anything outside its allowed folders
+- A project folder is offered that a tool can't make again, or that's saved in git
+- Removing an app takes files that belong to another app, or your data without asking
 - "Delete for Good" removes something Fettle didn't put in the Trash
 - "Put Back" overwrites or loses files
 - A cleanup rule or a link gets past the safety checks

@@ -144,8 +144,8 @@ import Testing
         #expect(!home.exists("Library/Caches/closed") && !home.exists("Library/Caches/log2"))
 
         let moved = Set(try #require(report.cleanup).items.map(\.originalPath))
-        #expect(logs.without(moved)?.parts.map(\.path) == [home.full("Library/Caches/log1")])
-        #expect(finding(home.full("Library/Caches/closed")).without(moved) == nil)
+        #expect(moved == [home.full("Library/Caches/closed"), home.full("Library/Caches/log2")])
+        #expect(logs.keeping([home.full("Library/Caches/log1")])?.parts.count == 1 && logs.keeping([]) == nil)
     }
 
     // MARK: Keeping the record
@@ -217,6 +217,50 @@ import Testing
         #expect(await second.check()?.name == "Fettle is open twice")
         #expect(await second.history().count == 1)
         _ = await first.history() // Keeps the first copy open until here.
+    }
+
+    /// Like a folder kept in iCloud. The app may make its folder again before anything is put back.
+    @Test(arguments: [false, true]) func aSeparateTrashCanBeUndoneFrom(_ isRemade: Bool) async throws {
+        try home.file("Library/Caches/x/old")
+        try home.file("Cloud/.Trash/a")
+        let trash = ElsewhereTrash(folder: home.full(".Trash"), other: home.full("Cloud/.Trash"))
+        let cleaner = Cleaner(home: home.url, trashCan: trash, historyFile: home.historyFile)
+        let report = await cleaner.moveToTrash([finding(home.full("Library/Caches/x"))])
+        expectNoProblems(report)
+        #expect(!home.exists("Library/Caches/x") && home.exists("Cloud/.Trash/x/old"))
+        if isRemade { try home.file("Library/Caches/x/new") }
+        #expect(await cleaner.history().first?.items.map(\.state) == [.inTrash])
+        expectNoProblems(await cleaner.putBack(cleanup: try #require(report.cleanup).id))
+        #expect(home.exists("Library/Caches/x/old") && !home.exists("Library/Caches/x/new"))
+        #expect(home.exists("Cloud/.Trash/x 2/new") == isRemade)
+    }
+
+    @Test func aSeparateTrashIsFoundAgainAfterACrash() async throws {
+        try home.file("Library/Caches/x/old")
+        try home.file("Cloud/.Trash/a")
+        let path = home.full("Library/Caches/x"), identity = try Identity(path)
+        // What's saved if the power goes right after macOS moved it.
+        let item = TrashedItem(findingID: "x", name: "x", originalPath: path, bytes: 1, inode: identity.inode, created: identity.created, state: .moving)
+        try home.file("support/a")
+        try HistoryStore(file: home.historyFile).save([Cleanup(items: [item])])
+        try FileManager.default.moveItem(atPath: path, toPath: home.full("Cloud/.Trash/x"))
+        let cleaner = home.cleaner(), history = await cleaner.history()
+        #expect(history.first?.items.first?.state == .inTrash)
+        expectNoProblems(await cleaner.putBack(cleanup: try #require(history.first).id))
+        #expect(home.exists("Library/Caches/x/old"))
+    }
+
+    @Test func onlyThingsInATrashAreDeletedForGood() async throws {
+        for (other, isDeleted) in [("Cloud/.Trash", true), ("Somewhere", false)] {
+            try home.file("Library/Caches/x/old")
+            try home.file(other + "/a")
+            try? FileManager.default.removeItem(at: home.historyFile)
+            let cleaner = Cleaner(home: home.url, trashCan: ElsewhereTrash(folder: home.full(".Trash"), other: home.full(other)), historyFile: home.historyFile)
+            let cleanup = try #require(await cleaner.moveToTrash([finding(home.full("Library/Caches/x"))]).cleanup)
+            let report = await cleaner.deleteForGood(cleanup: cleanup.id)
+            #expect(home.exists(other + "/x/old") != isDeleted && home.exists(other + "/a"))
+            #expect(report.problems.isEmpty == isDeleted)
+        }
     }
 
     @Test func waitsForACopyThatIsJustQuitting() async throws {

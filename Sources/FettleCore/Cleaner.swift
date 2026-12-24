@@ -35,6 +35,8 @@ public struct Report: Sendable {
     public var problems: [Problem] = []
     /// Things that went fine but are worth knowing.
     public var notes: [String] = []
+    /// Nothing more can be moved now, so there's no point in trying the rest.
+    var mustStop = false
 }
 
 /// The only part of Fettle that changes files.
@@ -47,8 +49,8 @@ public actor Cleaner {
     private var lock: HistoryStore.Lock?
     private var cleanups: [Cleanup] = []
 
-    public init(home: URL, trashCan: any TrashCan, historyFile: URL) {
-        pathGuard = PathGuard(home: home)
+    public init(home: URL, applications: String = "/Applications", trashCan: any TrashCan, historyFile: URL) {
+        pathGuard = PathGuard(home: home, applications: applications)
         self.trashCan = trashCan
         store = HistoryStore(file: historyFile)
     }
@@ -95,10 +97,12 @@ public actor Cleaner {
 
     // MARK: Move to Trash
 
-    public func moveToTrash(_ findings: [Finding], use: [Finding.ID: Use] = [:]) -> Report {
+    /// Calls with the same `id` add to the same cleanup.
+    public func moveToTrash(_ findings: [Finding], use: [Finding.ID: Use] = [:], into id: Cleanup.ID = UUID()) -> Report {
         var report = Report()
-        if let problem = prepare() { return Report(problems: [problem]) }
-        cleanups.insert(Cleanup(), at: 0)
+        if let problem = prepare() { return Report(problems: [problem], mustStop: true) }
+        if !cleanups.contains(where: { $0.id == id }) { cleanups.insert(Cleanup(id: id), at: 0) }
+        let row = cleanups.firstIndex { $0.id == id }!
 
         moving: for finding in findings {
             let use = use[finding.id] ?? Use()
@@ -112,21 +116,28 @@ public actor Cleaner {
                     continue
                 }
                 do {
-                    try pathGuard.check(part.path)
-                    try moveRecorded(part.path, bytes: part.bytes, findingID: finding.id, name: finding.name, in: 0)
+                    try pathGuard.check(part.path, in: finding.place)
+                    try moveRecorded(part.path, bytes: part.bytes, findingID: finding.id, place: finding.place,
+                                     name: finding.name, in: row)
                 } catch let stop as Stop {
                     report.problems.append(Problem(name: finding.name, reason: stop.reason))
+                    report.mustStop = true
                     break moving
                 } catch {
-                    report.problems.append(Problem(name: finding.name, reason: Self.explain(error)))
+                    let isApp = finding.place == .app && part == finding.parts.first && part.path.hasSuffix(".app")
+                    report.problems.append(Problem(name: finding.name, reason: isApp && !(error is PathGuard.Refusal)
+                        ? "macOS didn't let Fettle move this app, so its files were left alone too. You can drag it to the Trash in Finder, or allow Fettle in System Settings > Privacy & Security > App Management."
+                        : Self.explain(error)))
+                    // An app without its settings would be worse than leaving both.
+                    if isApp { continue moving }
                 }
             }
         }
-        if cleanups[0].items.isEmpty {
-            cleanups.removeFirst()
+        if cleanups[row].items.isEmpty {
+            cleanups.remove(at: row)
             try? store.save(cleanups)
         } else {
-            report.cleanup = cleanups[0]
+            report.cleanup = cleanups[row]
         }
         return report
     }
@@ -135,10 +146,10 @@ public actor Cleaner {
     private struct Stop: Error { let reason: String }
 
     /// Writes down the move, makes it, then writes down where it went.
-    private func moveRecorded(_ path: String, bytes: Int64, findingID: String, name: String,
+    private func moveRecorded(_ path: String, bytes: Int64, findingID: String, place: Place, name: String,
                               wasReplaced: Bool? = nil, in row: Int) throws {
         let identity = try Identity(path)
-        let item = TrashedItem(findingID: findingID, name: name, originalPath: path, bytes: bytes, inode: identity.inode,
+        let item = TrashedItem(findingID: findingID, place: place, name: name, originalPath: path, bytes: bytes, inode: identity.inode,
                                created: identity.created, wasReplaced: wasReplaced, state: .moving)
         cleanups[row].items.append(item)
         let column = cleanups[row].items.count - 1
@@ -150,8 +161,14 @@ public actor Cleaner {
         }
 
         do {
-            cleanups[row].items[column].trashPath = try trashCan.trash(path)
-            cleanups[row].items[column].state = .inTrash
+            var moved = item
+            moved.trashPath = try trashCan.trash(path)
+            moved.state = .inTrash
+            if case .gone = presence(of: moved), let there = try? Identity(moved.trashPath) {
+                // Some folders, such as ones kept in iCloud, can have a Trash of their own. macOS says exactly where it went.
+                (moved.inode, moved.created, moved.isElsewhere) = (there.inode, there.created, true)
+            }
+            cleanups[row].items[column] = moved
         } catch {
             // An error doesn't always mean nothing happened, so look before forgetting about it.
             if let settled = settle(item) { cleanups[row].items[column] = settled } else { cleanups[row].items.remove(at: column) }
@@ -188,6 +205,7 @@ public actor Cleaner {
         do {
             item.trashPath = item.matches(try? Identity(likely)) ? likely
                 : try Identity.path(of: item.inode, near: pathGuard.home) ?? ""
+            if Self.isInsideATrash(item.trashPath), case .gone = presence(of: item) { item.isElsewhere = true }
         } catch {
             return item
         }
@@ -213,8 +231,12 @@ public actor Cleaner {
             case .there: break
             }
             do {
-                try pathGuard.checkPlace(item.originalPath)
+                let place = item.place ?? .cache
+                try pathGuard.checkPlace(item.originalPath, in: place)
                 let parent = (item.originalPath as NSString).deletingLastPathComponent
+                if place == .project, !FileManager.default.fileExists(atPath: parent) {
+                    return "The project it belongs to has been moved or deleted, so there's nowhere to put it back."
+                }
                 try FileManager.default.createDirectory(atPath: parent, withIntermediateDirectories: true)
 
                 // The app may have started a new cache since. The one being put back wins, and the other
@@ -223,9 +245,9 @@ public actor Cleaner {
                     let use = use[item.findingID] ?? Use()
                     let programs = use.blockedBy + (use.busyPaths[item.originalPath] ?? [])
                     if !programs.isEmpty { return Self.inUse(programs) }
-                    try pathGuard.check(item.originalPath)
+                    try pathGuard.check(item.originalPath, in: place)
                     let bytes = Sizer.measure(item.originalPath)?.bytes ?? 0
-                    try moveRecorded(item.originalPath, bytes: bytes, findingID: item.findingID,
+                    try moveRecorded(item.originalPath, bytes: bytes, findingID: item.findingID, place: place,
                                      name: item.name, wasReplaced: true, in: row)
                     report.notes.append("\(item.name): another copy was in its place. That one is now in the Trash and listed in History.")
                 }
@@ -253,6 +275,7 @@ public actor Cleaner {
             case .unknown(let error): return Self.explain(error)
             case .there: break
             }
+            if item.isElsewhere == true, !Self.isInsideATrash(item.trashPath) { return "Fettle can't tell whether it's still in a Trash. You can delete it in Finder." }
             cleanups[row].items[column].state = .deleting
             do {
                 try store.save(cleanups)
@@ -307,13 +330,17 @@ public actor Cleaner {
         guard path.isAbsolutePath, !["", "/", ".", ".."].contains(path.lastPathComponent) else { return .gone }
         do {
             // Compares the folders themselves, because one folder can be spelled in more than one way.
-            guard try Self.folder(path.deletingLastPathComponent) == Self.folder(trashCan.folder) else { return .gone }
+            guard try item.isElsewhere == true || Self.folder(path.deletingLastPathComponent) == Self.folder(trashCan.folder) else { return .gone }
             return item.matches(try Identity(item.trashPath)) ? .there : .gone
         } catch let error as POSIXError where error.code == .ENOENT {
             return .gone
         } catch {
             return .unknown(error)
         }
+    }
+
+    private static func isInsideATrash(_ path: String) -> Bool {
+        (path as NSString).deletingLastPathComponent.split(separator: "/").contains { $0 == ".Trash" || $0 == ".Trashes" }
     }
 
     private static func folder(_ path: String) throws -> [UInt64] {

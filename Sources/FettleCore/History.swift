@@ -15,22 +15,27 @@ public struct TrashedItem: Codable, Sendable, Identifiable, Hashable {
 
     public let id: UUID
     public let findingID: String
+    /// Missing in histories written before projects were added.
+    public let place: Place?
     public let name: String
     public let originalPath: String
     public var trashPath: String
     public let bytes: Int64
     /// Together these identify the exact folder, so another one with the same name is never touched.
-    public let inode: UInt64
-    public let created: Int64?
+    public var inode: UInt64
+    public var created: Int64?
+    /// macOS put it in a Trash other than the usual one, as it can for folders kept in iCloud.
+    public var isElsewhere: Bool?
     /// The copy that was in the way when something was put back. "Put All Back" leaves it alone,
     /// or pressing it twice would swap the two copies.
     public let wasReplaced: Bool?
     public var state: State
 
-    public init(id: UUID = UUID(), findingID: String, name: String, originalPath: String, trashPath: String = "",
+    public init(id: UUID = UUID(), findingID: String, place: Place = .cache, name: String, originalPath: String, trashPath: String = "",
                 bytes: Int64, inode: UInt64, created: Int64?, wasReplaced: Bool? = nil, state: State) {
         self.id = id
         self.findingID = findingID
+        self.place = place
         self.name = name
         self.originalPath = originalPath
         self.trashPath = trashPath

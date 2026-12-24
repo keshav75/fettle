@@ -1,0 +1,433 @@
+[
+  {
+    "id": "node-modules",
+    "folder": "node_modules",
+    "beside": [
+      "package.json"
+    ],
+    "consequence": "redownloads",
+    "what": "Packages this project downloaded. Changes you made to them by hand are lost.",
+    "restore": [
+      {
+        "file": "pnpm-lock.yaml",
+        "run": "pnpm install"
+      },
+      {
+        "file": "yarn.lock",
+        "run": "yarn install"
+      },
+      {
+        "file": "bun.lock",
+        "run": "bun install"
+      },
+      {
+        "file": "bun.lockb",
+        "run": "bun install"
+      },
+      {
+        "file": "npm-shrinkwrap.json",
+        "run": "npm install"
+      },
+      {
+        "file": "package-lock.json",
+        "run": "npm install"
+      }
+    ],
+    "otherwise": {
+      "run": "npm install",
+      "note": "There's no lock file, so you may get newer versions than you had."
+    },
+    "only": [
+      ".*/",
+      ".package-lock.json",
+      ".modules.yaml",
+      ".pnpm-*.json",
+      ".yarn-integrity",
+      ".yarn-state.yml",
+      ".DS_Store"
+    ],
+    "eachHas": "package.json",
+    "listedIn": ".package-lock.json"
+  },
+  {
+    "id": "next",
+    "folder": ".next",
+    "beside": [
+      "package.json"
+    ],
+    "consequence": "rebuilds",
+    "what": "Pages Next.js has already built. It builds them again the next time you run the project."
+  },
+  {
+    "id": "nuxt",
+    "folder": ".nuxt",
+    "beside": [
+      "package.json"
+    ],
+    "consequence": "rebuilds",
+    "what": "Files Nuxt has already built. It builds them again the next time you run the project."
+  },
+  {
+    "id": "svelte-kit",
+    "folder": ".svelte-kit",
+    "beside": [
+      "package.json"
+    ],
+    "consequence": "rebuilds",
+    "what": "Files SvelteKit has already built. It builds them again the next time you run the project."
+  },
+  {
+    "id": "angular",
+    "folder": ".angular",
+    "beside": [
+      "package.json"
+    ],
+    "consequence": "rebuilds",
+    "what": "Angular's build cache. The next build takes longer."
+  },
+  {
+    "id": "turbo",
+    "folder": ".turbo",
+    "beside": [
+      "package.json"
+    ],
+    "consequence": "rebuilds",
+    "what": "Turborepo's build cache. The next build takes longer."
+  },
+  {
+    "id": "parcel",
+    "folder": ".parcel-cache",
+    "beside": [
+      "package.json"
+    ],
+    "consequence": "rebuilds",
+    "what": "Parcel's build cache. The next build takes longer."
+  },
+  {
+    "id": "python-dot-venv",
+    "folder": ".venv",
+    "inside": [
+      "pyvenv.cfg"
+    ],
+    "consequence": "redownloads",
+    "beside": [
+      "uv.lock",
+      "poetry.lock",
+      "Pipfile.lock",
+      "requirements.txt",
+      "pyproject.toml",
+      "pdm.lock"
+    ],
+    "what": "The Python packages this project uses. Anything you installed by hand and didn't write down in the project is lost.",
+    "restore": [
+      {
+        "file": "pdm.lock",
+        "run": "pdm install"
+      },
+      {
+        "file": "uv.lock",
+        "run": "uv sync"
+      },
+      {
+        "file": "poetry.lock",
+        "run": "poetry install"
+      },
+      {
+        "file": "Pipfile.lock",
+        "run": "pipenv sync"
+      },
+      {
+        "file": "requirements.txt",
+        "run": "python3 -m venv .venv && .venv/bin/pip install -r requirements.txt"
+      }
+    ],
+    "otherwise": {
+      "note": "There's no lock file, so make a new environment and install what the project lists. You may get newer versions than you had."
+    },
+    "only": [
+      "bin/",
+      "include/",
+      "lib/",
+      "lib64",
+      "lib64/",
+      "share/",
+      "man/",
+      "etc/",
+      "pyvenv.cfg",
+      ".gitignore",
+      ".lock",
+      "CACHEDIR.TAG",
+      ".DS_Store",
+      "pip-selfcheck.json"
+    ]
+  },
+  {
+    "id": "python-venv",
+    "folder": "venv",
+    "inside": [
+      "pyvenv.cfg"
+    ],
+    "consequence": "redownloads",
+    "beside": [
+      "requirements.txt",
+      "pyproject.toml",
+      "pdm.lock"
+    ],
+    "what": "The Python packages this project uses. Anything you installed by hand and didn't write down in the project is lost.",
+    "restore": [
+      {
+        "file": "pdm.lock",
+        "run": "pdm install"
+      },
+      {
+        "file": "requirements.txt",
+        "run": "python3 -m venv venv && venv/bin/pip install -r requirements.txt"
+      }
+    ],
+    "otherwise": {
+      "note": "There's no list of exact versions, so make a new environment and install what the project lists. You may get newer versions than you had."
+    },
+    "only": [
+      "bin/",
+      "include/",
+      "lib/",
+      "lib64",
+      "lib64/",
+      "share/",
+      "man/",
+      "etc/",
+      "pyvenv.cfg",
+      ".gitignore",
+      ".lock",
+      "CACHEDIR.TAG",
+      ".DS_Store",
+      "pip-selfcheck.json"
+    ]
+  },
+  {
+    "id": "rust",
+    "folder": "target",
+    "beside": [
+      "Cargo.toml"
+    ],
+    "consequence": "rebuilds",
+    "what": "Everything Rust has built for this project, including finished programs.",
+    "restore": [
+      {
+        "run": "cargo build"
+      }
+    ],
+    "inside": [
+      "CACHEDIR.TAG",
+      ".rustc_info.json"
+    ],
+    "only": [
+      "debug/",
+      "release/",
+      "doc/",
+      "package/",
+      "tmp/",
+      "cargo-timings/",
+      "criterion/",
+      "nextest/",
+      "llvm-cov/",
+      "llvm-cov-target/",
+      "rust-analyzer/",
+      "semver-checks/",
+      "flycheck*/",
+      "x86_64-*/",
+      "aarch64-*/",
+      "arm*-*/",
+      "i686-*/",
+      "wasm32-*/",
+      "riscv*-*/",
+      "thumbv*-*/",
+      "universal-apple-darwin/",
+      "s390x-*/",
+      "powerpc*-*/",
+      "loongarch64-*/",
+      "wheels/",
+      "miri/",
+      "CACHEDIR.TAG",
+      ".rustc_info.json",
+      ".rustdoc_fingerprint.json",
+      ".cargo-lock",
+      ".future-incompat-report.json",
+      ".DS_Store"
+    ],
+    "eachHas": ".fingerprint"
+  },
+  {
+    "id": "maven",
+    "folder": "target",
+    "beside": [
+      "pom.xml"
+    ],
+    "consequence": "rebuilds",
+    "what": "Everything Maven has built for this project, including finished programs.",
+    "restore": [
+      {
+        "run": "mvn package"
+      }
+    ],
+    "inside": [
+      "maven-status",
+      "maven-archiver"
+    ],
+    "only": [
+      "classes/",
+      "test-classes/",
+      "generated-sources/",
+      "generated-test-sources/",
+      "maven-archiver/",
+      "maven-status/",
+      "surefire-reports/",
+      "failsafe-reports/",
+      "antrun/",
+      "apidocs/",
+      "site/",
+      "dependency/",
+      "quarkus-app/",
+      "quarkus-artifact.properties",
+      "checkstyle-result.xml",
+      "checkstyle-checker.xml",
+      "checkstyle-cachefile",
+      "*.jar",
+      "*.war",
+      "*.ear",
+      "*.jar.original",
+      "jacoco.exec",
+      ".DS_Store"
+    ]
+  },
+  {
+    "id": "gradle-build",
+    "folder": "build",
+    "beside": [
+      "build.gradle",
+      "build.gradle.kts"
+    ],
+    "consequence": "review",
+    "what": "Everything Gradle has built here. Check first if you kept a finished app here, such as an APK you released.",
+    "inside": [
+      "intermediates",
+      "kotlin",
+      "classes/java",
+      "classes/kotlin",
+      "classes/groovy",
+      "tmp/compileJava",
+      "tmp/compileKotlin",
+      "tmp/jar"
+    ],
+    "only": [
+      "classes/",
+      "generated/",
+      "intermediates/",
+      "kotlin/",
+      "kotlinToolingMetadata/",
+      "libs/",
+      "outputs/",
+      "reports/",
+      "resources/",
+      "test-results/",
+      "tmp/",
+      "distributions/",
+      "install/",
+      "scripts/",
+      "jacoco/",
+      "docs/",
+      "publications/",
+      "poms/",
+      "cxx/",
+      "snapshot/",
+      "extracted-include-protos/",
+      "extracted-protos/",
+      ".transforms/",
+      "resolvedMainClassName",
+      "kspCaches/",
+      "bootScripts/",
+      "js/",
+      "klib/",
+      "processedResources/",
+      "compose/",
+      ".DS_Store"
+    ]
+  },
+  {
+    "id": "gradle-cache",
+    "folder": ".gradle",
+    "consequence": "rebuilds",
+    "beside": [
+      "build.gradle",
+      "build.gradle.kts",
+      "settings.gradle",
+      "settings.gradle.kts"
+    ],
+    "what": "Gradle's notes about what it has already built. The next build takes longer."
+  },
+  {
+    "id": "cocoapods",
+    "folder": "Pods",
+    "beside": [
+      "Podfile.lock"
+    ],
+    "consequence": "redownloads",
+    "what": "Libraries this iOS or Mac project downloaded.",
+    "restore": [
+      {
+        "run": "pod install"
+      }
+    ],
+    "inside": [
+      "Manifest.lock"
+    ],
+    "only": [
+      "Manifest.lock",
+      "Headers/",
+      "Local Podspecs/",
+      "Target Support Files/",
+      "Pods.xcodeproj/",
+      ".project_cache/",
+      "hermes-engine-artifacts/",
+      "ReactNativeCore-artifacts/",
+      "ReactNativeDependencies-artifacts/",
+      ".DS_Store"
+    ],
+    "listedIn": "Manifest.lock"
+  },
+  {
+    "id": "swift",
+    "folder": ".build",
+    "beside": [
+      "Package.swift"
+    ],
+    "consequence": "rebuilds",
+    "what": "Everything Swift has built for this project, and packages it downloaded.",
+    "restore": [
+      {
+        "run": "swift build"
+      }
+    ],
+    "holdsRepositories": true
+  },
+  {
+    "id": "dart",
+    "folder": ".dart_tool",
+    "beside": [
+      "pubspec.yaml"
+    ],
+    "consequence": "redownloads",
+    "what": "Dart and Flutter's working files for this project.",
+    "restore": [
+      {
+        "file": "pubspec.yaml",
+        "containing": "sdk: flutter",
+        "run": "flutter pub get"
+      },
+      {
+        "file": "pubspec.yaml",
+        "run": "dart pub get"
+      }
+    ]
+  }
+]
