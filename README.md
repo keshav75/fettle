@@ -31,7 +31,7 @@ Most cleaners show you a list of folder names and a big button, and you have to 
 - **It tells you the downside.** If your tests will stop working until you run a command, the note says so and gives you the command.
 - **It can put things back.** Items go to the Trash first. Fettle can return them to where they were, even after a restart.
 - **It's honest about space.** Moving something to the Trash doesn't free any space, so Fettle doesn't say it did.
-- **It's small and private.** The app is about 2 MB. It has no account, no tracking and no network code, and it doesn't ask for Full Disk Access.
+- **It's small and private.** The app is under 3 MB. It has no account, no tracking and no network code, and it doesn't ask for Full Disk Access.
 
 ## What it clears
 
@@ -45,7 +45,17 @@ Most cleaners show you a list of folder names and a big button, and you have to 
 
 **Old projects.** Fettle finds projects with no changes in the last 30 days and offers the files your tools can make again, such as `node_modules`, `.venv` and Rust's `target`. The note gives you the command that brings them back. If a folder holds anything its tool wouldn't put there, or anything saved in git, Fettle leaves it alone.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/projects-dark.png">
+  <img src="docs/images/projects-light.png" alt="The Projects page: old projects grouped by age, and a note with the command that brings the selected one's files back">
+</picture>
+
 **Apps.** Fettle removes an app together with its caches and settings. What the app saved for you in your Library is listed separately and stays unless you tick a box. It also tells you what it can't remove, so you're never told something is gone when it isn't.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/apps-dark.png">
+  <img src="docs/images/apps-light.png" alt="The Apps page: apps grouped by when they were last opened, and a note that lists the selected app's own data separately">
+</picture>
 
 ## Install
 

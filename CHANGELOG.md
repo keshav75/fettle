@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0-beta.1
 
 - **Projects:** finds projects with no changes in the last 30 days and offers the files your tools can make again, with the command that brings them back
 - **Apps:** removes an app with its caches and settings, and keeps your data unless you say otherwise

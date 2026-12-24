@@ -72,7 +72,7 @@ enum Demo {
             }
             board.add(Finding(
                 id: "project/" + root, place: .project, name: project.name, consequence: .redownloads,
-                what: "Files that tools downloaded or built for this project. Your own code isn't part of this.",
+                what: "Files that tools downloaded or built for this project. The rest of the project stays as it is.",
                 ifRemoved: "The project won't run until you get these back. To do that, open the project folder in Terminal and run \(project.restore).",
                 changed: Date(timeIntervalSinceNow: -project.days * 86_400), parts: parts))
         }
@@ -106,6 +106,11 @@ enum Demo {
 
     private static func snapshots(_ model: AppModel, _ folder: String) async {
         NSApp.activate(ignoringOtherApps: true)
+        // Pictures come out as sharp as the screen the window is on.
+        if let window = NSApp.windows.first(where: { $0.title == "Fettle" }),
+           let sharpest = NSScreen.screens.max(by: { $0.backingScaleFactor < $1.backingScaleFactor })?.visibleFrame {
+            window.setFrame(NSRect(x: sharpest.minX + 40, y: sharpest.maxY - 740, width: 1000, height: 700), display: true)
+        }
         for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
             NSApp.appearance = NSAppearance(named: appearance)
             model.page = .clean
